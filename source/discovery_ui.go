@@ -33,6 +33,7 @@ type menuEntry struct {
 	Name, Group, Seed string
 }
 type discoveryUI struct {
+	popupList                       widget.List
 	waveAdvanced                    bool
 	waveApply                       widget.Clickable
 	waveOpenGroup                   string
@@ -125,12 +126,16 @@ func (u *UI) closeMenu() {
 	u.disc.clicks = nil
 	u.disc.options = nil
 }
+
+// showMenu resets the current menu and its scroll position for a new selection.
 func (u *UI) showMenu(kind string, entries []menuEntry) {
 	u.closeWaveDropdown()
 	u.fit.menuPage = 0
 	u.disc.menu = kind
 	u.disc.entries = entries
 	u.disc.clicks = make([]widget.Clickable, len(entries))
+	u.disc.popupList.Axis = layout.Vertical
+	u.disc.popupList.Position = layout.Position{}
 	u.up.show = false
 }
 func (u *UI) loadExplore(v exploreView) {
@@ -300,6 +305,8 @@ func (u *UI) openExploreItem(i int) {
 		u.loadPlaylist(r.Playlists[i])
 	}
 }
+
+// discoveryToolbar shows only provider-specific collection actions.
 func (u *UI) discoveryToolbar(gtx layout.Context) layout.Dimensions {
 	if (u.page == "playlists" || u.section == sectionPlaylists) && u.services.musify != nil && u.services.musify.Client.SignedIn() {
 		for u.musifyLists.manage.Clicked(gtx) {
@@ -309,30 +316,23 @@ func (u *UI) discoveryToolbar(gtx layout.Context) layout.Dimensions {
 			return u.fitButton(gtx, &u.musifyLists.manage, "Изменить плейлисты Musify", false)
 		})(gtx)
 	}
-	gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(600))
-	gtx.Constraints.Min.X = min(gtx.Constraints.Min.X, gtx.Constraints.Max.X)
-	return layout.Inset{Left: 12, Right: 12, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{}.Layout(gtx, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			if !u.hasWaveService() {
-				return layout.Dimensions{}
-			}
-			return u.phoneButton(gtx, &u.disc.settingsClick, "Настройки", false)
-		}), gap(6), layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return u.phoneButton(gtx, &u.disc.history, "История", false)
-		}), gap(6), layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return u.phoneButton(gtx, &u.disc.blocksClick, "Блокировки", false)
-		}))
-	})
+	return layout.Dimensions{}
 }
+
 func (u *UI) pagedContent(gtx layout.Context) layout.Dimensions  { return u.content(gtx) }
 func (u *UI) discoveryMenu(gtx layout.Context) layout.Dimensions { return u.menuGrid(gtx) }
-func (u *UI) actionsMenu() {
-	t := u.current
+
+// actionsMenu captures the current song when opening its playback actions.
+func (u *UI) actionsMenu() { u.trackMenu(u.current, false) }
+
+// trackMenu binds every action to the selected song, even if playback advances.
+func (u *UI) trackMenu(t music.Track, row bool) {
+	u.shell.actionTrack, u.shell.rowMenu = t, row
 	if t.ID == "" {
 		u.status = "Выберите трек"
 		return
 	}
-	entries := []menuEntry{{Label: "Снять лайк", Action: "unlike", ID: t.ID}, {Label: "Не рекомендовать этот трек", Action: "dislike", ID: t.ID}}
+	var entries []menuEntry
 	artists := make(map[string]bool)
 	for _, a := range t.Artists {
 		name := strings.TrimSpace(a.Name)
@@ -357,8 +357,7 @@ func (u *UI) actionsMenu() {
 		entries = append(entries, menuEntry{Label: "Волна по открытому плейлисту", Action: "entity-radio", Group: "playlist", ID: u.disc.view.ID, Name: u.disc.view.Title})
 	}
 	if u.disc.prefs.Tracks[t.ID] {
-		entries[1].Label = "Разрешить этот трек"
-		entries[1].Action = "allow-track"
+		entries = append(entries, menuEntry{Label: "Разрешить этот трек", Action: "allow-track", ID: t.ID})
 	}
 	for _, a := range t.Artists {
 		if a.ID == "" {
@@ -370,9 +369,15 @@ func (u *UI) actionsMenu() {
 		}
 		entries = append(entries, menuEntry{Label: label, Action: action, ID: a.ID, Name: a.Name})
 	}
-	if u.fit.compact {
-		entries = append(entries, menuEntry{Label: "Куда сохранять оффлайн", Action: "offline-target"})
+	if u.page == "offline-tracks" && row {
+		entries = append(entries, menuEntry{Label: "Убрать из загруженного плейлиста", Action: "remove-downloaded", ID: t.ID})
 	}
+	if !row && !u.shell.expanded {
+		if !music.IsMusify(t.ID) {
+			entries = append(entries, menuEntry{Label: u.basicQualityLabel(), Action: "quality-basic", Selected: u.quality == music.Normal}, menuEntry{Label: "HQ · лучший MP3", Action: "quality-high", Selected: u.quality == music.High}, menuEntry{Label: "FLAC · без потерь", Action: "quality-lossless", Selected: u.quality == music.Lossless})
+		}
+	}
+
 	u.showMenu("actions", entries)
 }
 func blockedTrackDisplayName(track music.Track, fallback string) string {
@@ -549,6 +554,8 @@ func (u *UI) waveGroupMenu(group string) {
 	u.disc.waveChoiceClicks = make([]widget.Clickable, len(entries))
 	u.disc.wavePopupPage = 0
 }
+
+// discoveryInputs handles menu controls independently of track playback hit areas.
 func (u *UI) discoveryInputs(gtx layout.Context) {
 	if u.disc.waveApply.Clicked(gtx) {
 		if u.disc.menu == "musify-chart-settings" {
@@ -575,7 +582,7 @@ func (u *UI) discoveryInputs(gtx layout.Context) {
 		}
 	}
 	for u.disc.actions.Clicked(gtx) {
-		if u.disc.menu == "actions" {
+		if u.disc.menu == "actions" && !u.shell.rowMenu {
 			u.closeMenu()
 		} else {
 			u.qualityMenuOpen = false
@@ -604,6 +611,14 @@ func (u *UI) discoveryInputs(gtx layout.Context) {
 			u.busy = false
 		}
 		u.closeMenu()
+		if u.fit.viewport.X < gtx.Dp(900) {
+			switch u.shell.tab {
+			case "profile":
+				u.profileMenu()
+			case "library":
+				u.libraryMenu()
+			}
+		}
 	}
 	for u.disc.history.Clicked(gtx) {
 		u.loadExplore(exploreView{Kind: "history", Title: "История прослушивания"})
@@ -622,12 +637,20 @@ func (u *UI) discoveryInputs(gtx layout.Context) {
 		}
 	}
 }
+
+// menuAction routes contextual choices to existing playback and library operations.
 func (u *UI) menuAction(x menuEntry) {
+	if u.interfaceAction(x) {
+		return
+	}
 	if source, ok := strings.CutPrefix(x.Action, "musify-chart-"); ok {
 		u.selectMusifyChart(source)
 		return
 	}
 	if u.serviceAction(x.Action) {
+		if strings.HasPrefix(x.Action, "pick-wave-") {
+			u.shell.tab = "wave"
+		}
 		return
 	}
 	switch x.Action {
@@ -710,8 +733,12 @@ func (u *UI) menuAction(x menuEntry) {
 		u.optionsMenu(u.disc.options)
 		u.cancelWaveRefresh()
 		u.status = "Настройки обоих сервисов сброшены. Нажмите «Запустить новую волну»."
-	case "unlike", "dislike", "allow-track", "block-artist", "allow-artist":
-		u.moderate(x)
+	case "like", "unlike", "dislike", "allow-track", "block-artist", "allow-artist":
+		if u.disc.menu == "actions" {
+			u.moderateTrack(x, u.shell.actionTrack)
+		} else {
+			u.moderate(x)
+		}
 	}
 }
 func (u *UI) beginOverlay() (context.Context, context.CancelFunc, uint64) {

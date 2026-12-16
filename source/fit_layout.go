@@ -64,6 +64,8 @@ func (u *UI) turnListPage(direction int) {
 		}
 	}
 }
+
+// fitRows pages content without moving the anchor of an open contextual menu.
 func (u *UI) fitRows(gtx layout.Context, key string, count, rowHeight int, row func(layout.Context, int) layout.Dimensions) layout.Dimensions {
 	if u.fit.key != key {
 		u.fit.key = key
@@ -77,7 +79,9 @@ func (u *UI) fitRows(gtx layout.Context, key string, count, rowHeight int, row f
 		capacity = fitCapacity(gtx.Constraints.Max.Y, gtx.Dp(unit.Dp(rowHeight)), gtx.Dp(38))
 	}
 	u.fit.visible, u.fit.count = capacity, count
-	u.followPlayingPage(capacity, count)
+	if u.disc.menu == "" {
+		u.followPlayingPage(capacity, count)
+	}
 	if u.fit.offset >= count {
 		u.fit.offset = max(0, ((count-1)/capacity)*capacity)
 	}
@@ -272,27 +276,6 @@ func (u *UI) panelLayout(gtx layout.Context, body layout.Widget) layout.Dimensio
 			return u.playerBar(gtx)
 		}))
 }
-func (u *UI) compactPlayer(gtx layout.Context) layout.Dimensions {
-	if u.current.ID == "" {
-		return layout.Dimensions{}
-	}
-	return inset(6, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Alignment: layout.Middle}.Layout(gtx, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					l := material.Label(u.textTheme(u.current.Title), 12, u.current.Title)
-					l.MaxLines = 1
-					return l.Layout(gtx)
-				}), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.playbackClock(gtx, u.player.Snapshot().Position, float64(u.current.DurationMS)/1000, 10)
-				}))
-			}),
-			layout.Rigid(u.phoneTransport),
-			layout.Rigid(u.seekBar),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Alignment: layout.Middle}.Layout(gtx, layout.Flexed(1, u.shuffleButton), gap(4), layout.Flexed(1, u.qualityButton), gap(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.trackActionsButton(gtx)
-				}))
-			}))
-	})(gtx)
-}
+
+// compactPlayer shares the phone mini-player in auxiliary screens.
+func (u *UI) compactPlayer(gtx layout.Context) layout.Dimensions { return u.phonePlayer(gtx) }

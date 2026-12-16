@@ -133,9 +133,11 @@ func TestUnblockDoesNotRestoreLikeAndBlockedTrackCannotBeLiked(t *testing.T) {
 		t.Fatal(p.calls)
 	}
 }
+
+// TestTrackRowActionHitAreasAreSeparateFromPlayback checks download and menu taps on search and track rows.
 func TestTrackRowActionHitAreasAreSeparateFromPlayback(t *testing.T) {
 	for _, mixed := range []bool{false, true} {
-		for _, action := range []string{"block", "download", "like"} {
+		for _, action := range []string{"more", "download"} {
 			t.Run(action+map[bool]string{false: "-tracks", true: "-mixed"}[mixed], func(t *testing.T) {
 				u := &UI{theme: newUITheme(), page: "tracks"}
 				u.setTracks([]music.Track{{ID: "row", Title: "Track"}})
@@ -152,14 +154,14 @@ func TestTrackRowActionHitAreasAreSeparateFromPlayback(t *testing.T) {
 					u.trackRow(gtx, 0)
 				}
 				router.Frame(&ops)
-				x := map[string]float32{"block": 200, "download": 246, "like": 286}[action]
+				x := map[string]float32{"more": 282, "download": 234}[action]
 				if mixed {
 					x += 14
 				}
 				router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, 30)}, pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: f32.Pt(x, 30)})
-				block, download, like := u.trackFeedback.blocks[0].Clicked(gtx), u.off.actions[0].Clicked(gtx), u.trackFeedback.likes[0].Clicked(gtx)
-				if block != (action == "block") || download != (action == "download") || like != (action == "like") || u.rows[0].Clicked(gtx) {
-					t.Fatal("click leaked or missed", block, download, like)
+				block, download := u.trackFeedback.blocks[0].Clicked(gtx), u.off.actions[0].Clicked(gtx)
+				if block != (action == "more") || download != (action == "download") || u.rows[0].Clicked(gtx) {
+					t.Fatal("click leaked or missed", block, download)
 				}
 			})
 		}

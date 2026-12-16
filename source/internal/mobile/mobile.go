@@ -9,6 +9,9 @@ import (
 // Commands arrive from MediaSession, notification buttons and headset keys.
 var Commands = make(chan string, 32)
 
+// CloseRequests keeps explicit shutdown independent of a full media-command queue.
+var CloseRequests = make(chan struct{}, 1)
+
 type Playback struct {
 	TrackID         string `json:"trackId"`
 	Liked           bool   `json:"liked"`

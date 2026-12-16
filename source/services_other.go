@@ -59,3 +59,9 @@ func (u *UI) waveMixed() bool { return false }
 
 func (u *UI) playlistLibraryAPI() *music.API       { return u.api }
 func (u *UI) trackPlaybackAPI(music.ID) *music.API { return u.api }
+
+// openAccountsMenu preserves sign-in controls on other desktop platforms.
+func (u *UI) openAccountsMenu() { u.chooseLogin() }
+
+// openSourcesMenu falls back to the single provider's login on other platforms.
+func (u *UI) openSourcesMenu() { u.chooseLogin() }

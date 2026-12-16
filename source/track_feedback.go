@@ -3,18 +3,17 @@ package main
 import (
 	"gioui.org/layout"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 	"golang.org/x/exp/shiny/materialdesign/icons"
+	"image"
 	"strings"
 	"yago/internal/music"
 )
 
 type trackFeedbackUI struct {
-	likes, blocks []widget.Clickable
-	liked         map[music.ID]bool
+	blocks []widget.Clickable
+	liked  map[music.ID]bool
 }
 
-var rowBlockIcon = feedbackIcon(icons.ContentBlock)
 var rowLikeIcon = feedbackIcon(icons.ActionFavoriteBorder)
 var rowLikedIcon = feedbackIcon(icons.ActionFavorite)
 
@@ -80,6 +79,7 @@ func (u *UI) likeTrack(t music.Track) {
 	u.moderateTrack(menuEntry{Action: action, ID: t.ID}, t)
 }
 
+// trackFeedbackInputs opens song actions without playing or blocking the row.
 func (u *UI) trackFeedbackInputs(gtx layout.Context) {
 	if u.page == "playlists" || u.disc.menu != "" {
 		return
@@ -89,16 +89,8 @@ func (u *UI) trackFeedbackInputs(gtx layout.Context) {
 			break
 		}
 		if u.trackFeedback.blocks[i].Clicked(gtx) {
-			t := u.tracks[i]
-			action := "dislike"
-			if u.disc.prefs.Tracks[t.ID] {
-				action = "allow-track"
-			}
-			u.moderateTrack(menuEntry{Action: action, ID: t.ID}, t)
-			return
-		}
-		if u.trackFeedback.likes[i].Clicked(gtx) {
-			u.likeTrack(u.tracks[i])
+			u.qualityMenuOpen = false
+			u.trackMenu(u.tracks[i], true)
 			return
 		}
 	}
@@ -106,36 +98,23 @@ func (u *UI) trackFeedbackInputs(gtx layout.Context) {
 
 // These controls are siblings of the playback hit area, never its children.
 func (u *UI) trackRowActions(gtx layout.Context, i int) layout.Dimensions {
-	if u.page == "playlists" || i >= len(u.tracks) || i >= len(u.trackFeedback.likes) {
+	if u.page == "playlists" || i >= len(u.tracks) || i >= len(u.trackFeedback.blocks) {
 		return layout.Dimensions{}
-	}
-	t := u.tracks[i]
-	button := func(gtx layout.Context, click *widget.Clickable, icon *widget.Icon, label string, selected bool) layout.Dimensions {
-		v := material.IconButton(u.theme, click, icon, label)
-		v.Size = 20
-		v.Inset = layout.UniformInset(10)
-		v.Background = panel
-		v.Color = white
-		if selected {
-			v.Color = accent
-		}
-		return v.Layout(gtx)
 	}
 	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			label := "Не рекомендовать этот трек"
-			if u.disc.prefs.Tracks[t.ID] {
-				label = "Разрешить этот трек"
+			return u.offlineRowAction(gtx, i)
+		}), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			d := u.iconControl(gtx, &u.trackFeedback.blocks[i], moreIcon, "Действия с треком", false)
+			if u.shell.rowMenu && u.disc.menu == "actions" && u.shell.actionTrack.ID == u.tracks[i].ID {
+				rowHeight, right := gtx.Dp(62), gtx.Dp(26)
+				if u.page == "discovery" {
+					rowHeight, right = gtx.Dp(64), gtx.Dp(12)
+				}
+				x := u.fit.viewport.X - right - d.Size.X
+				y := u.shell.contentTop + (i-u.fit.offset)*rowHeight + (rowHeight-d.Size.Y)/2
+				u.shell.rowAnchor = image.Rectangle{Min: image.Pt(x, y), Max: image.Pt(x+d.Size.X, y+d.Size.Y)}
 			}
-			return button(gtx, &u.trackFeedback.blocks[i], rowBlockIcon, label, u.disc.prefs.Tracks[t.ID])
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.offlineRowAction(gtx, i) }),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			liked := u.trackLiked(t)
-			icon := rowLikeIcon
-			if liked {
-				icon = rowLikedIcon
-			}
-			return button(gtx, &u.trackFeedback.likes[i], icon, "Добавить в «Мне нравится»", liked)
+			return d
 		}))
 }

@@ -821,3 +821,15 @@ func (u *UI) trackPlaybackAPI(id music.ID) *music.API {
 	}
 	return u.api
 }
+
+// openAccountsMenu uses the existing service credentials menu as a profile page.
+func (u *UI) openAccountsMenu() {
+	if !u.manageServices() {
+		u.chooseLogin()
+		return
+	}
+	u.disc.menu = "profile-accounts"
+}
+
+// openSourcesMenu uses the existing wave provider choices as a profile page.
+func (u *UI) openSourcesMenu() { u.servicesMenu(); u.disc.menu = "profile-sources" }

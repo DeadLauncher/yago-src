@@ -24,12 +24,9 @@ func (u *UI) audioKey(t music.Track) string {
 	return fmt.Sprintf("%s|%d|%t|%s|%p", t.ID, u.quality, u.queueOffline, u.account.UID, provider)
 }
 
+// prepareNext warms one upcoming song as soon as playback starts, respecting shuffle and cancellation.
 func (u *UI) prepareNext(s audio.Snapshot) {
-	if !s.Playing || s.Paused || s.ID != u.playID || u.pauseRequested || u.stopped || u.qualitySwitching || u.progress.Dragging() || u.current.DurationMS <= 0 {
-		return
-	}
-	remaining := float64(u.current.DurationMS)/1000 - s.Position
-	if remaining <= 0 || remaining > 15 {
+	if !s.Playing || s.Paused || s.ID != u.playID || u.pauseRequested || u.stopped || u.qualitySwitching || u.progress.Dragging() {
 		return
 	}
 	next := u.nextIndex()
@@ -65,7 +62,8 @@ func (u *UI) prepareNext(s audio.Snapshot) {
 			}, "", "")
 		}
 	}
-	if remaining <= audio.Crossfade.Seconds() && s.WarmKey == key && !u.advancePending {
+	remaining := float64(u.current.DurationMS)/1000 - s.Position
+	if u.current.DurationMS > 0 && remaining > 0 && remaining <= audio.Crossfade.Seconds() && s.WarmKey == key && !u.advancePending {
 		u.fadeDuration = time.Duration(remaining * float64(time.Second))
 		u.advancePending = true
 		u.advance(true)

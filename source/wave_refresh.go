@@ -24,22 +24,66 @@ func (u *UI) refreshShortcut(gtx layout.Context) {
 	}
 }
 
+// viewHeading puts wave filters and list actions next to the content they affect.
 func (u *UI) viewHeading(gtx layout.Context, size unit.Sp) layout.Dimensions {
+	title := u.title
+	switch u.disc.menu {
+	case "profile":
+		title = "Профиль"
+	case "library":
+		title = "Библиотека"
+	}
+	if u.shell.tab == "search" && u.disc.menu == "" && !u.up.show {
+		title = "Поиск"
+	}
+	if u.off.picking {
+		title = "Куда сохранить музыку?"
+	}
+	if u.up.show {
+		title = "Обновления"
+	}
 	return layout.Flex{Alignment: layout.Middle}.Layout(gtx, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-		l := material.Label(u.textTheme(u.title), size, u.title)
-		l.MaxLines = 1
-		return l.Layout(gtx)
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			l := material.Label(u.textTheme(title), size, title)
+			l.MaxLines = 1
+			return l.Layout(gtx)
+		}), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if u.section != sectionWave || u.disc.menu != "" || u.off.picking || u.up.show || u.shell.tab == "search" {
+				return layout.Dimensions{}
+			}
+			source := "Яндекс Музыка"
+			switch u.services.mode {
+			case "all":
+				source = "Объединённые рекомендации"
+			case "zvuk":
+				source = "Звук"
+			case "musify":
+				source = "Musify"
+			}
+			return u.label(gtx, source, 12, muted)
+		}))
 	}), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		if !u.canRefreshWave() {
+		if u.section != sectionWave || !u.hasWaveService() || u.disc.menu != "" || u.up.show || u.off.picking || u.shell.tab == "search" {
 			return layout.Dimensions{}
 		}
-		label := "Обновить (F5)"
-		if u.waveRefreshing {
-			label = "Обновляем…"
+		return u.iconControl(gtx, &u.disc.settingsClick, settingsIcon, "Настроить волну", false)
+	}), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		if !u.canRefreshWave() || u.shell.tab == "search" {
+			return layout.Dimensions{}
 		}
-		return layout.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.phoneButton(gtx, &u.waveRefresh, label, false) })
+		return u.iconControl(gtx, &u.waveRefresh, refreshIcon, "Обновить волну (F5)", u.waveRefreshing)
+	}), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		if len(u.tracks) == 0 || u.off.picking || u.isOfflineView() || u.up.show || (!u.inlineMenu()) {
+			return layout.Dimensions{}
+		}
+		d := u.iconControl(gtx, &u.shell.listMenu, moreIcon, "Действия со списком", u.disc.menu == "list-actions")
+		if u.disc.menu == "list-actions" {
+			return u.menuDropdown(gtx, d, true)
+		}
+		return d
 	}))
 }
+
 func (u *UI) cancelWaveRefresh() {
 	if u.waveRefreshCancel != nil {
 		u.waveRefreshCancel()

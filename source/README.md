@@ -14,7 +14,7 @@ Windows и Android: отдельные профили, общий поиск, л
 
 ## Android
 
-Файл: **`YaGo-android.apk`**, Android **8.0+** и OpenGL ES 3.0, ARM64 и ARMv7 в одном APK. Идентификатор `com.yago.mobile`, версия `0.11.14`. Подробная проверка — `ANDROID_VERIFICATION.md`.
+Файл: **`YaGo-android.apk`**, Android **8.0+** и OpenGL ES 3.0, ARM64 и ARMv7 в одном APK. Идентификатор `com.yago.mobile`, версия `0.11.15`. Подробная проверка — `ANDROID_VERIFICATION.md`.
 
 Установите APK на телефон. Откройте **Профили**, подключите Яндекс по коду или Звук в окне входа. Вернитесь в YaGo. Уведомления нужны для удобного управления музыкой. Кнопки громкости телефона управляют громкостью музыки.
 
@@ -101,7 +101,7 @@ Gio на Linux/macOS требует нативных библиотек и C-к�
 
 ## Иконки, шафл и обновления
 
-Версия 0.11.14. Публичные сборки: https://github.com/OLDest/yago-releases/releases/latest . Обновления больше не требуют входа GitHub. Кнопка «Шафл» меняет порядок очереди без повторов; «Назад» идёт по этому порядку. Иконки Windows и Android используют общий знак ноты. Инструкция: [UPDATES.md](UPDATES.md).
+Версия 0.11.15. Публичные сборки: https://github.com/OLDest/yago-releases/releases/latest . Обновления больше не требуют входа GitHub. Кнопка «Шафл» меняет порядок очереди без повторов; «Назад» идёт по этому порядку. Иконки Windows и Android используют общий знак ноты. Инструкция: [UPDATES.md](UPDATES.md).
 
 Для Windows из архива исходников с установленным Go: выполните go run scripts/icon.go, go install github.com/akavel/rsrc@v0.10.2, rsrc -ico assets/icon.ico -arch amd64 -o icon_windows_amd64.syso, затем go build -trimpath -ldflags="-s -w -H=windowsgui" -o YaGo.exe . . Модули фиксированы в go.mod/go.sum.
 

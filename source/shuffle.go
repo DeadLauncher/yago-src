@@ -54,12 +54,10 @@ func (u *UI) previousIndex() int {
 	}
 	return -1
 }
+
+// shuffleButton keeps shuffle visible without a text button.
 func (u *UI) shuffleButton(gtx layout.Context) layout.Dimensions {
-	label := "Шафл"
-	if u.shuffled {
-		label = "Шафл: вкл"
-	}
-	return u.button(gtx, &u.shuffle, label, u.shuffled)
+	return u.iconControl(gtx, &u.shuffle, shuffleIcon, "Случайный порядок", u.shuffled)
 }
 func (u *UI) toggleShuffle() {
 	u.shuffled = !u.shuffled

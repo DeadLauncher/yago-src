@@ -118,6 +118,8 @@ type event struct {
 	message         string
 }
 type UI struct {
+	pendingClipboardCode                                                                                             string
+	shell                                                                                                            interfaceUI
 	autoWaveRequest                                                                                                  string
 	autoSequence                                                                                                     uint64
 	progress                                                                                                         widget.Float
@@ -222,6 +224,7 @@ var muted = color.NRGBA{R: 151, G: 159, B: 176, A: 255}
 var accent = color.NRGBA{R: 250, G: 203, B: 74, A: 255}
 var white = color.NRGBA{R: 238, G: 241, B: 247, A: 255}
 
+// run owns playback and UI workers, including explicit Android shutdown after saving the current position.
 func run(w *app.Window) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -297,6 +300,22 @@ func run(w *app.Window) error {
 			select {
 			case <-ctx.Done():
 				return
+			case <-mobile.CloseRequests:
+				if runtime.GOOS == "android" {
+					u.mu.Lock()
+					u.suspendPlayback()
+					u.mu.Unlock()
+					cancel()
+					if u.off.manager != nil {
+						u.off.manager.Close()
+					}
+					u.player.Close()
+					if _, err := mobile.Call("closeApp", ""); err != nil {
+						log.Printf("Android shutdown failed: %v", err)
+						os.Exit(0)
+					}
+					return
+				}
 			case command := <-mobile.Commands:
 				u.mu.Lock()
 				u.mediaCommand(command)
@@ -369,14 +388,18 @@ func (u *UI) emit(e event) {
 	case <-u.ctx.Done():
 	}
 }
+
+// setTracks replaces visible rows and dismisses a popup whose anchor is being replaced.
 func (u *UI) setTracks(tracks []music.Track) {
+	if u.disc.menu == "actions" && u.shell.rowMenu {
+		u.closeMenu()
+	}
 	u.fit.offset = 0
 	u.fit.followID = ""
 	u.tracks = tracks
 	u.playlists = nil
 	u.rows = make([]widget.Clickable, len(tracks))
 	u.off.actions = make([]widget.Clickable, len(tracks))
-	u.trackFeedback.likes = make([]widget.Clickable, len(tracks))
 	u.trackFeedback.blocks = make([]widget.Clickable, len(tracks))
 	u.list.Position = layout.Position{}
 }
@@ -390,6 +413,8 @@ func (u *UI) begin(title string) (context.Context, context.CancelFunc, uint64) {
 	u.libraryCancel = cancel
 	return ctx, cancel, u.gen
 }
+
+// handle applies current-generation results and queues clipboard copying for the UI thread.
 func (u *UI) handle(e event) {
 	if e.kind == "musify-chart-group" {
 		if e.gen != u.gen || u.disc.menu != "loading" {
@@ -497,6 +522,7 @@ func (u *UI) handle(e event) {
 		u.checkToken(e.token, true)
 	case "code":
 		u.code = e.code.User
+		u.pendingClipboardCode = e.code.User
 		u.status = "Откройте ya.ru/device и введите код"
 		u.authBusy = true
 	case "token":
@@ -963,7 +989,10 @@ func (u *UI) advance(auto bool) {
 		u.advancePending = true
 	}
 }
+
+// update processes controls on the UI thread without changing media-session routing.
 func (u *UI) update(gtx layout.Context) {
+	u.interfaceInputs(gtx)
 	if direction := u.listSwipe.update(gtx, u.swipeEnabled() && !gtx.Focused(&u.off.editor)); direction != 0 {
 		u.turnListPage(direction)
 	}
@@ -1058,6 +1087,7 @@ func (u *UI) update(gtx layout.Context) {
 		}()
 	}
 	for u.search.Clicked(gtx) {
+		u.shell.tab = "search"
 		u.load("search")
 	}
 	for {
@@ -1066,17 +1096,20 @@ func (u *UI) update(gtx layout.Context) {
 			break
 		}
 		if _, ok := e.(widget.SubmitEvent); ok {
+			u.shell.tab = "search"
 			u.load("search")
 		}
 	}
 	for u.likes.Clicked(gtx) {
+		u.navigateInterface("library")
 		u.load("likes")
 	}
 	for u.lists.Clicked(gtx) {
-		u.closeMenu()
+		u.navigateInterface("library")
 		u.load("playlists")
 	}
 	for u.wave.Clicked(gtx) {
+		u.navigateInterface("wave")
 		u.chooseWave()
 	}
 
@@ -1138,6 +1171,7 @@ func (u *UI) update(gtx layout.Context) {
 	for u.like.Clicked(gtx) {
 		u.likeTrack(u.current)
 	}
+	u.copyDeviceCode(gtx)
 	u.checkAdvance()
 }
 func (u *UI) checkAdvance() {
@@ -1318,6 +1352,8 @@ func fixedHeight(h unit.Dp, w layout.Widget) layout.Widget {
 		return w(gtx)
 	}
 }
+
+// layout selects the desktop, phone or expanded player without altering playback.
 func (u *UI) layout(gtx layout.Context) layout.Dimensions {
 	if u.musifyLists.open {
 		return u.musifyListsLayout(gtx)
@@ -1326,73 +1362,29 @@ func (u *UI) layout(gtx layout.Context) layout.Dimensions {
 		return u.musifyLoginLayout(gtx)
 	}
 	u.fit.viewport = gtx.Constraints.Max
-	compact := gtx.Constraints.Max.Y < gtx.Dp(680)
-	changed := compact != u.fit.compact
-	u.fit.compact = compact
-	if changed && u.disc.menu == "actions" {
-		u.actionsMenu()
+	if u.disc.menu == "actions" && u.shell.rowMenu {
+		defer u.menuDropdown(gtx, layout.Dimensions{}, false)
 	}
-	if u.disc.menu != "" && u.disc.menu != "actions" && u.disc.menu != "waves" && u.disc.menu != "services" && u.disc.menu != "accounts" {
+	u.fit.compact = gtx.Constraints.Max.Y < gtx.Dp(680)
+	phone := gtx.Constraints.Max.X < gtx.Dp(900)
+	if !u.inlineMenu() && !(phone && (u.disc.menu == "profile" || u.disc.menu == "library")) {
 		return u.menuLayout(gtx)
 	}
 	if u.code != "" {
 		return u.panelLayout(gtx, u.content)
 	}
-	if gtx.Constraints.Max.X < gtx.Dp(900) {
+	if phone && u.shell.expanded {
+		return u.fullPlayer(gtx)
+	}
+	if phone {
 		return u.phoneLayout(gtx)
 	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(inset(8, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.brand(gtx)
-			}), gap(12), layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return u.label(gtx, "МУЗЫКА · ЛЕГЧЕ", 11, muted)
-			}), layout.Rigid(u.serviceButton), gap(8), layout.Rigid(u.updateButton), layout.Rigid(u.profileControls))
-		})),
-		layout.Rigid(inset(8, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return widget.Border{Color: color.NRGBA{R: 55, G: 60, B: 72, A: 255}, CornerRadius: unit.Dp(12), Width: unit.Dp(1)}.Layout(gtx, inset(12, func(gtx layout.Context) layout.Dimensions {
-					e := material.Editor(u.textTheme(u.editor.Text()), &u.editor, "Трек или исполнитель")
-					e.TextSize = unit.Sp(15)
-					return e.Layout(gtx)
-				}))
-			}), gap(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.button(gtx, &u.search, "Найти", true) }))
-		})),
-		layout.Rigid(inset(8, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{}.Layout(gtx, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if !u.hasWaveService() {
-					return layout.Dimensions{}
-				}
-				d := u.button(gtx, &u.wave, u.waveLabel(), true)
-				if u.disc.menu == "waves" {
-					return u.menuDropdown(gtx, d, true)
-				}
-				return d
-			}), gap(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.button(gtx, &u.likes, "Мне нравится", false)
-			}), gap(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.button(gtx, &u.lists, "Плейлисты", false)
-			}), gap(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.button(gtx, &u.off.open, "Оффлайн", u.isOfflineView())
-			}))
-		})),
-		layout.Rigid(u.offlineToolbar),
-		layout.Rigid(u.discoveryToolbar),
-		layout.Rigid(inset(8, func(gtx layout.Context) layout.Dimensions { return u.viewHeading(gtx, 23) })),
-		layout.Flexed(1, inset(8, func(gtx layout.Context) layout.Dimensions {
-			return u.swipeContent(gtx, u.pagedContent)
-		})),
-		layout.Rigid(inset(8, func(gtx layout.Context) layout.Dimensions {
-			s := u.status
-			if p := u.player.Snapshot(); p.Error != "" {
-				s = p.Error
-			}
-			return u.label(gtx, s, 12, muted)
-		})),
-		layout.Rigid(u.playerBar))
+	return u.desktopLayout(gtx)
 }
+
+// content preserves existing library views behind the simplified navigation.
 func (u *UI) content(gtx layout.Context) layout.Dimensions {
-	if u.disc.menu != "" && u.disc.menu != "actions" && u.disc.menu != "waves" && u.disc.menu != "services" && u.disc.menu != "accounts" {
+	if !u.inlineMenu() {
 		return u.discoveryMenu(gtx)
 	}
 	if u.off.picking || u.off.removing != "" || u.page == "offline" {
@@ -1439,7 +1431,7 @@ func (u *UI) content(gtx layout.Context) layout.Dimensions {
 	}
 	count := len(u.tracks)
 	if u.page == "offline-tracks" && count == 0 {
-		return u.label(gtx, "Плейлист пуст. Выберите музыку и нажмите ↓.\nПо умолчанию сохраняем в «Оффлайн».", 15, muted)
+		return u.label(gtx, "Плейлист пуст. Нажмите ↓ рядом с песней\nи выберите плейлист для скачивания.", 15, muted)
 	}
 	if u.page == "playlists" {
 		count = len(u.playlists)
@@ -1453,46 +1445,52 @@ func duration(s float64) string {
 	}
 	return fmt.Sprintf("%d:%02d", int(s)/60, int(s)%60)
 }
+
+// playerBar keeps the timeline and frequent transport controls visible on desktop.
 func (u *UI) playerBar(gtx layout.Context) layout.Dimensions {
-	return widget.Border{Color: color.NRGBA{R: 45, G: 49, B: 60, A: 255}, Width: unit.Dp(1)}.Layout(gtx, inset(16, func(gtx layout.Context) layout.Dimensions {
-		s := u.player.Snapshot()
-		title := u.current.Title
-		if title == "" {
-			title = "Выберите трек"
-		}
-		artist := u.current.Artist() + u.sourceSuffix(string(u.current.ID)) + u.streamLabel()
-		if s.Loading {
-			artist = "Буферизация…"
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					l := material.Body1(u.textTheme(title), title)
-					l.MaxLines = 1
-					return l.Layout(gtx)
-				}), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					l := material.Caption(u.textTheme(artist), artist)
-					l.Color = muted
-					l.MaxLines = 1
-					return l.Layout(gtx)
-				}))
-			}), gap(8), layout.Rigid(u.shuffleButton), gap(6), layout.Rigid(u.qualityButton), gap(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.button(gtx, &u.previous, "Назад", false) }), gap(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				label := "Играть"
-				if s.Playing {
-					label = "Пауза"
-				}
-				return u.button(gtx, &u.pause, label, true)
-			}), gap(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.button(gtx, &u.next, "Далее", false) }), gap(12), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.button(gtx, &u.like, "♥", false) }))
-		}), gap(12), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.seekBar(gtx)
-		}), gap(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.playbackClock(gtx, s.Position, float64(u.current.DurationMS)/1000, 12)
-			}), gap(12), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.button(gtx, &u.rewind, "−15 с", false) }), gap(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.button(gtx, &u.forward, "+15 с", false) }), gap(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.trackActionsButton(gtx)
-			}), layout.Flexed(1, layout.Spacer{}.Layout), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.button(gtx, &u.minus, "−", false) }), gap(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.label(gtx, u.volumeLabel(), 12, muted)
-			}), gap(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.button(gtx, &u.plus, "+", false) }), gap(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.button(gtx, &u.mute, "Mute", u.muted) }))
-		}))
+	return widget.Border{Color: color.NRGBA{R: 45, G: 49, B: 60, A: 255}, Width: 1}.Layout(gtx, inset(12, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(u.seekBar), gap(6),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						title := u.current.Title
+						if title == "" {
+							title = "Выберите трек"
+						}
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								l := material.Label(u.textTheme(title), 14, title)
+								l.MaxLines = 1
+								return l.Layout(gtx)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								l := material.Label(u.textTheme(u.current.Artist()), 12, u.current.Artist())
+								l.MaxLines = 1
+								l.Color = muted
+								return l.Layout(gtx)
+							}))
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(u.shuffleButton),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return u.iconControl(gtx, &u.previous, previousIcon, "Предыдущий трек", false)
+							}), layout.Rigid(u.transportIcon),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return u.iconControl(gtx, &u.next, nextIcon, "Следующий трек", false)
+							}))
+					}), layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+								layout.Rigid(u.currentLike), layout.Rigid(u.currentDislike), layout.Rigid(u.volumeControl), layout.Rigid(u.trackActionsButton))
+						})
+					}))
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.playbackClock(gtx, u.player.Snapshot().Position, float64(u.current.DurationMS)/1000, 10)
+				})
+			}))
 	}))
 }

@@ -24,6 +24,30 @@ public final class Bridge {
     private static Context context;
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static boolean serviceRequested;
+    private static boolean closing;
+    // Prevents queued playback publications from restarting the service during explicit shutdown.
+    static boolean isClosing() { return closing; }
+    // Requests native cleanup once after the notification close action.
+    static void requestClose() {
+        if (closing) return;
+        closing = true;
+        command("close-app");
+    }
+    // Removes YaGo's task and terminates its process after native playback and download cleanup.
+    public static String closeApp(String ignored) {
+        main.post(new Runnable() { @Override public void run() {
+            closing = true;
+            serviceRequested = false;
+            try {
+                context.stopService(new Intent(context, PlaybackService.class));
+                android.app.ActivityManager manager = (android.app.ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+                for (android.app.ActivityManager.AppTask task : manager.getAppTasks()) task.finishAndRemoveTask();
+            } finally {
+                android.os.Process.killProcess(android.os.Process.myPid());
+            }
+        }});
+        return "";
+    }
     public static void initialize(Context value) { context = value.getApplicationContext(); }
     public static native void nativeCommand(String command);
     public static String autoResult(String json) { CarBrowser.deliver(json); return ""; }
@@ -97,6 +121,7 @@ public static String openURL(String raw) {
         final boolean active = state.optBoolean("active");
         final String value = json;
         main.post(new Runnable() { @Override public void run() {
+            if (closing) return;
             if (!active) {
                 if (!CarBrowser.inactive()) return;
                 if (serviceRequested) context.stopService(new Intent(context, PlaybackService.class));

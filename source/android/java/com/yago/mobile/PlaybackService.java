@@ -80,7 +80,8 @@ public final class PlaybackService extends android.service.media.MediaBrowserSer
             @Override public void onSkipToPrevious() { car.cancelPlay(); Bridge.command("previous"); }
             @Override public void onSeekTo(long pos) { Bridge.command("seek:" + pos); }
             @Override public void onCustomAction(String action, android.os.Bundle extras) {
-                if (action != null && (action.startsWith("like:") || action.startsWith("dislike:"))) Bridge.command(action);
+                if ("close".equals(action)) closeApplication();
+                else if (action != null && (action.startsWith("like:") || action.startsWith("dislike:"))) Bridge.command(action);
             }
             @Override public boolean onMediaButtonEvent(Intent mediaButtonIntent) {
                 return super.onMediaButtonEvent(mediaButtonIntent);
@@ -88,7 +89,8 @@ public final class PlaybackService extends android.service.media.MediaBrowserSer
         }, new Handler(Looper.getMainLooper()));
         session.setActive(true);
         session.setPlaybackState(new PlaybackState.Builder().setState(PlaybackState.STATE_NONE, 0, 0)
-            .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PLAY_FROM_MEDIA_ID).build());
+            .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PLAY_FROM_MEDIA_ID)
+            .addCustomAction("close", "Выйти из YaGo", R.drawable.ic_power_separated).build());
         setSessionToken(session.getSessionToken());
         session.setSessionActivity(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
         PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
@@ -102,6 +104,8 @@ public final class PlaybackService extends android.service.media.MediaBrowserSer
         if (intent == null) { stopSelf(); return START_NOT_STICKY; }
         if (!INTERNAL.equals(intent.getStringExtra("internal"))) return START_NOT_STICKY;
         String action = intent.getAction();
+        if ("close".equals(action)) { closeApplication(); return START_NOT_STICKY; }
+        if (Bridge.isClosing()) return START_NOT_STICKY;
         if ("car-start".equals(action)) {
             loading = true;
             if (Build.VERSION.SDK_INT >= 29) startForeground(NOTICE, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
@@ -160,8 +164,11 @@ public final class PlaybackService extends android.service.media.MediaBrowserSer
         if (feedbackEnabled && !trackId.isEmpty()) {
             playback.addCustomAction(new PlaybackState.CustomAction.Builder("like:" + trackId,
                     liked ? "Снять лайк" : "Нравится", likeIcon()).build());
-            playback.addCustomAction(new PlaybackState.CustomAction.Builder("dislike:" + trackId,
-                    "Не рекомендовать", R.drawable.ic_dislike).build());
+        }
+        playback.addCustomAction("close", "Выйти из YaGo", R.drawable.ic_power_separated);
+        // Keep dislike available to Auto after the two custom slots used by Android's media card.
+        if (feedbackEnabled && !trackId.isEmpty()) {
+            playback.addCustomAction("dislike:" + trackId, "Не рекомендовать", R.drawable.ic_dislike);
         }
         session.setPlaybackState(playback.build());
         return START_NOT_STICKY;
@@ -170,6 +177,7 @@ public final class PlaybackService extends android.service.media.MediaBrowserSer
         return PendingIntent.getService(this, request, intent(this).setAction(action).putExtra("trackId", trackId),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
+    // Uses native media controls with a divider beside the final application-exit action.
     private Notification notification() {
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP),
@@ -181,12 +189,21 @@ public final class PlaybackService extends android.service.media.MediaBrowserSer
                 .addAction(new Notification.Action.Builder(playing ? R.drawable.ic_pause : R.drawable.ic_play,
                         playing ? "Пауза" : "Играть", control("toggle", 2)).build())
                 .addAction(new Notification.Action.Builder(R.drawable.ic_next, "Далее", control("next", 3)).build())
-                .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
+                .setStyle(new Notification.MediaStyle()
+                        .setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0, 1, 2));
         if (feedbackEnabled && !trackId.isEmpty()) {
             builder.addAction(new Notification.Action.Builder(likeIcon(), liked ? "Снять лайк" : "Нравится", control("like", 4)).build());
-            builder.addAction(new Notification.Action.Builder(R.drawable.ic_dislike, "Не рекомендовать", control("dislike", 5)).build());
         }
+        builder.addAction(new Notification.Action.Builder(R.drawable.ic_power_separated, "Выйти из YaGo", control("close", 6)).build());
         return builder.build();
+    }
+    // Stops Android playback controls immediately; Go saves playback and closes its workers before exiting.
+    private void closeApplication() {
+        if (Bridge.isClosing()) return;
+        car.cancelPlay();
+        inactive();
+        session.setActive(false);
+        Bridge.requestClose();
     }
     private int likeIcon() { return liked ? R.drawable.ic_liked : R.drawable.ic_like; }
     void startForCar() {

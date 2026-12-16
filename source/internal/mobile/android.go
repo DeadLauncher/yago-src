@@ -96,6 +96,8 @@ func Call(method, arg string) (string, error) {
 	return string(utf16.Decode(unsafe.Slice((*uint16)(unsafe.Pointer(chars)), int(n)))), nil
 }
 
+// Java_com_yago_mobile_Bridge_nativeCommand receives Android controls and reserves a separate shutdown signal.
+//
 //export Java_com_yago_mobile_Bridge_nativeCommand
 func Java_com_yago_mobile_Bridge_nativeCommand(env *C.JNIEnv, cls C.jclass, value C.jstring) {
 	if value == 0 {
@@ -109,6 +111,13 @@ func Java_com_yago_mobile_Bridge_nativeCommand(env *C.JNIEnv, cls C.jclass, valu
 	command := string(utf16.Decode(unsafe.Slice((*uint16)(unsafe.Pointer(chars)), int(n))))
 	C.bridge_release(env, value, chars)
 	if len(command) > 4096 || strings.ContainsRune(command, '\x00') {
+		return
+	}
+	if command == "close-app" {
+		select {
+		case CloseRequests <- struct{}{}:
+		default:
+		}
 		return
 	}
 	select {

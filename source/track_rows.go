@@ -11,10 +11,11 @@ import (
 	"image/color"
 )
 
+// trackRow keeps song playback separate from like and contextual-menu hit areas.
 func (u *UI) trackRow(gtx layout.Context, i int) layout.Dimensions {
 	return fixedHeight(62, func(gtx layout.Context) layout.Dimensions {
 		selected := u.page != "playlists" && u.tracks[i].ID == u.current.ID
-		col := panel
+		col := bg
 		if selected {
 			col = color.NRGBA{R: 47, G: 45, B: 33, A: 255}
 		}
@@ -27,11 +28,10 @@ func (u *UI) trackRow(gtx layout.Context, i int) layout.Dimensions {
 					return u.rows[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								n := fmt.Sprintf("%02d", i+1)
 								if selected {
 									return playMarker(gtx)
 								}
-								return u.label(gtx, n, 13, accent)
+								return layout.Dimensions{}
 							}), gap(16),
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 								title, artist := "", ""
@@ -57,7 +57,7 @@ func (u *UI) trackRow(gtx layout.Context, i int) layout.Dimensions {
 										return l.Layout(gtx)
 									}))
 							}), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								if u.page == "playlists" {
+								if u.page == "playlists" || u.fit.viewport.X < gtx.Dp(900) {
 									return layout.Dimensions{}
 								}
 								return u.label(gtx, duration(float64(u.tracks[i].DurationMS)/1000), 12, muted)

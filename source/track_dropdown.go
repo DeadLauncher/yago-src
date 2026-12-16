@@ -11,15 +11,16 @@ import (
 	"image/color"
 )
 
+// trackActionsButton anchors only the current-player menu, not a row-specific menu.
 func (u *UI) trackActionsButton(gtx layout.Context) layout.Dimensions {
-	d := u.fitButton(gtx, &u.disc.actions, "Трек...", u.disc.menu == "actions")
-	if u.disc.menu != "actions" {
+	d := u.iconControl(gtx, &u.disc.actions, moreIcon, "Действия и качество", u.disc.menu == "actions" && !u.shell.rowMenu)
+	if u.disc.menu != "actions" || u.shell.rowMenu {
 		return d
 	}
 	return u.menuDropdown(gtx, d, false)
 }
 
-// Both selectors use one small, contrasting popup and the same outside-click shield.
+// menuDropdown shows track actions in one bounded popup, scrolling only when needed.
 func (u *UI) menuDropdown(gtx layout.Context, d layout.Dimensions, below bool) layout.Dimensions {
 	width := min(gtx.Dp(320), u.fit.viewport.X-gtx.Dp(16))
 	if (u.disc.menu == "services" || u.disc.menu == "accounts") && u.fit.viewport.X < gtx.Dp(900) {
@@ -28,19 +29,34 @@ func (u *UI) menuDropdown(gtx layout.Context, d layout.Dimensions, below bool) l
 		width = min(gtx.Dp(220), u.fit.viewport.X*2/5)
 	}
 	height := max(gtx.Dp(100), u.fit.viewport.Y-gtx.Dp(120))
+	rowPopup := u.disc.menu == "actions" && u.shell.rowMenu
+	if rowPopup {
+		room := max(u.shell.rowAnchor.Min.Y-gtx.Dp(12), u.fit.viewport.Y-u.shell.rowAnchor.Max.Y-gtx.Dp(12))
+		height = min(height, max(gtx.Dp(100), room))
+	}
+
 	row, padding, pager := gtx.Dp(40), gtx.Dp(12), gtx.Dp(36)
 	size := max(1, (height-padding)/row)
-	if size < len(u.disc.entries) {
+	trackActions := u.disc.menu == "actions"
+	if !trackActions && size < len(u.disc.entries) {
 		size = max(1, (height-padding-pager)/row)
+	}
+	if trackActions {
+		size = max(1, len(u.disc.entries))
+		u.fit.menuPage = 0
 	}
 	pages := max(1, (len(u.disc.entries)+size-1)/size)
 	u.fit.menuPage = min(u.fit.menuPage, pages-1)
 	u.fit.menuSize = size
 	start, end := u.fit.menuPage*size, min(len(u.disc.entries), (u.fit.menuPage+1)*size)
 	popupHeight := (end-start)*row + padding
+	if trackActions {
+		popupHeight = min(popupHeight, height)
+	}
 	if pages > 1 {
 		popupHeight += pager
 	}
+
 	macro := op.Record(gtx.Ops)
 	shield := gtx
 	shield.Constraints = layout.Exact(image.Pt(20000, 20000))
@@ -49,26 +65,34 @@ func (u *UI) menuDropdown(gtx layout.Context, d layout.Dimensions, below bool) l
 	u.disc.dismiss.Layout(shield, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: gtx.Constraints.Min} })
 	offset.Pop()
 	x := 0
-	if u.disc.menu != "waves" && (below || u.fit.viewport.X < gtx.Dp(900)) {
+	if u.disc.menu != "waves" {
 		x = d.Size.X - width
 	}
 	y := -popupHeight - gtx.Dp(6)
 	if below {
 		y = d.Size.Y + gtx.Dp(6)
 	}
+	if rowPopup {
+		x = max(gtx.Dp(8), min(u.shell.rowAnchor.Max.X-width, u.fit.viewport.X-width-gtx.Dp(8)))
+		y = u.shell.rowAnchor.Max.Y + gtx.Dp(6)
+		if y+popupHeight > u.fit.viewport.Y-gtx.Dp(8) {
+			y = u.shell.rowAnchor.Min.Y - popupHeight - gtx.Dp(6)
+		}
+		y = max(gtx.Dp(8), min(y, u.fit.viewport.Y-popupHeight-gtx.Dp(8)))
+	}
 	position := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
 	radius, edge, shadow := gtx.Dp(10), gtx.Dp(1), gtx.Dp(3)
 	paint.FillShape(gtx.Ops, color.NRGBA{A: 150}, clip.UniformRRect(image.Rect(-shadow, -shadow, width+shadow, popupHeight+shadow*2), radius+shadow).Op(gtx.Ops))
 	paint.FillShape(gtx.Ops, accent, clip.UniformRRect(image.Rect(0, 0, width, popupHeight), radius).Op(gtx.Ops))
 	paint.FillShape(gtx.Ops, color.NRGBA{R: 37, G: 42, B: 52, A: 255}, clip.UniformRRect(image.Rect(edge, edge, width-edge, popupHeight-edge), radius-edge).Op(gtx.Ops))
-	for i := start; i < end; i++ {
-		at := op.Offset(image.Pt(gtx.Dp(6), gtx.Dp(6)+(i-start)*row)).Push(gtx.Ops)
+	// Track actions share one scroll surface; selector menus retain their existing pagination.
+	entry := func(gtx layout.Context, i int) layout.Dimensions {
 		cell := gtx
 		cell.Constraints = layout.Exact(image.Pt(width-padding, row))
 		if u.disc.entries[i].Selected {
 			paint.FillShape(gtx.Ops, accent, clip.UniformRRect(image.Rect(0, 0, width-padding, row), gtx.Dp(6)).Op(gtx.Ops))
 		}
-		u.disc.clicks[i].Layout(cell, func(gtx layout.Context) layout.Dimensions {
+		return u.disc.clicks[i].Layout(cell, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 5, Bottom: 5, Left: 7, Right: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				l := material.Label(u.textTheme(u.disc.entries[i].Label), 12, u.disc.entries[i].Label)
 				if u.disc.entries[i].Selected {
@@ -78,8 +102,21 @@ func (u *UI) menuDropdown(gtx layout.Context, d layout.Dimensions, below bool) l
 				return l.Layout(gtx)
 			})
 		})
-		at.Pop()
 	}
+	if trackActions {
+		at := op.Offset(image.Pt(gtx.Dp(6), gtx.Dp(6))).Push(gtx.Ops)
+		list := gtx
+		list.Constraints = layout.Exact(image.Pt(width-padding, popupHeight-padding))
+		u.disc.popupList.Layout(list, len(u.disc.entries), entry)
+		at.Pop()
+	} else {
+		for i := start; i < end; i++ {
+			at := op.Offset(image.Pt(gtx.Dp(6), gtx.Dp(6)+(i-start)*row)).Push(gtx.Ops)
+			entry(gtx, i)
+			at.Pop()
+		}
+	}
+
 	if pages > 1 {
 		at := op.Offset(image.Pt(gtx.Dp(6), popupHeight-pager-gtx.Dp(6))).Push(gtx.Ops)
 		p := gtx

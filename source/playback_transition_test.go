@@ -30,18 +30,20 @@ func (p *preloadProbe) Stream(ctx context.Context, t music.Track, q music.Qualit
 	return music.StreamInfo{}, ctx.Err()
 }
 
-func TestPrepareNextStartsAt15SecondsAndUsesShuffleOrderOnce(t *testing.T) {
+// TestPrepareNextStartsImmediatelyAndUsesShuffleOrderOnce verifies early one-track preloading.
+func TestPrepareNextStartsImmediatelyAndUsesShuffleOrderOnce(t *testing.T) {
 	probe := &preloadProbe{target: make(chan music.ID, 4)}
 	p := audio.New(t.TempDir(), nil)
 	defer p.Close()
 	u := &UI{api: &music.API{Backend: probe}, player: p, playID: 7, quality: music.High, index: 0, queue: []music.Track{{ID: "current", DurationMS: 120000}, {ID: "wrong"}, {ID: "next"}}, order: []int{0, 2, 1}, orderPos: 0}
 	u.current = u.queue[0]
-	u.prepareNext(audio.Snapshot{ID: 7, Playing: true, Position: 104})
+	u.prepareNext(audio.Snapshot{ID: 7, Paused: true})
+	u.prepareNext(audio.Snapshot{ID: 6, Playing: true})
 	if probe.calls.Load() != 0 {
-		t.Fatal("preload started too early")
+		t.Fatal("preload started while paused or for a stale playback")
 	}
 	for i := 0; i < 20; i++ {
-		u.prepareNext(audio.Snapshot{ID: 7, Playing: true, Position: 105})
+		u.prepareNext(audio.Snapshot{ID: 7, Playing: true, Position: 0})
 	}
 	select {
 	case id := <-probe.target:
@@ -55,7 +57,7 @@ func TestPrepareNextStartsAt15SecondsAndUsesShuffleOrderOnce(t *testing.T) {
 		t.Fatal("duplicate preload")
 	}
 	u.quality = music.Normal
-	u.prepareNext(audio.Snapshot{ID: 7, Playing: true, Position: 106})
+	u.prepareNext(audio.Snapshot{ID: 7, Playing: true, Position: 1})
 	select {
 	case <-probe.target:
 	case <-time.After(time.Second):

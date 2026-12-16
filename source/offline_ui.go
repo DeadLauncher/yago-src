@@ -13,6 +13,7 @@ import (
 )
 
 type offlineUI struct {
+	pending                                                                     []music.Track
 	library                                                                     *offline.Library
 	manager                                                                     *offline.Manager
 	open, destination, saveTrack, saveList, cancel, create, close, remove, keep widget.Clickable
@@ -79,7 +80,12 @@ func (u *UI) offlineName(id string) string {
 	}
 	return "Оффлайн"
 }
+
+// openOffline navigates to downloaded collections without stopping current playback.
 func (u *UI) openOffline() {
+	u.closeMenu()
+	u.shell.tab = "library"
+	u.off.pending = nil
 	u.section = sectionOffline
 	u.viewWave = false
 	u.cancelLibrary()
@@ -88,9 +94,11 @@ func (u *UI) openOffline() {
 	u.off.picking = false
 	u.off.removing = ""
 	u.page = "offline"
-	u.title = "Оффлайн-плейлисты"
+	u.title = "Загруженное"
 	u.refreshOffline()
 }
+
+// createOffline creates a destination and starts any explicitly pending save.
 func (u *UI) createOffline() {
 	if u.off.library == nil {
 		return
@@ -105,6 +113,7 @@ func (u *UI) createOffline() {
 	u.off.picking = false
 	u.refreshOffline()
 	u.status = "Плейлист создан: " + u.offlineName(id)
+	u.finishOfflineSave()
 }
 func (u *UI) saveOffline(tracks []music.Track) {
 
@@ -155,6 +164,8 @@ func (u *UI) saveOffline(tracks []music.Track) {
 	}
 	u.status = fmt.Sprintf("В очередь загрузки: %d · %s", n, u.offlineName(s.target))
 }
+
+// offlineInputs confirms a save destination before enqueueing the captured tracks.
 func (u *UI) offlineInputs(gtx layout.Context) {
 	u.pollOffline()
 	s := &u.off
@@ -167,6 +178,7 @@ func (u *UI) offlineInputs(gtx layout.Context) {
 		u.refreshOffline()
 	}
 	for s.close.Clicked(gtx) {
+		s.pending = nil
 		s.picking = false
 		s.removing = ""
 	}
@@ -205,6 +217,7 @@ func (u *UI) offlineInputs(gtx layout.Context) {
 			if s.picking {
 				s.picking = false
 				u.status = "Сохраняем в: " + p.Name
+				u.finishOfflineSave()
 			} else {
 				s.view = p.ID
 				u.page = "offline-tracks"
@@ -216,11 +229,7 @@ func (u *UI) offlineInputs(gtx layout.Context) {
 	}
 	for i := range s.actions {
 		if s.actions[i].Clicked(gtx) && i < len(u.tracks) {
-			if u.page == "offline-tracks" {
-				s.removing = u.tracks[i].ID
-			} else {
-				u.saveOffline([]music.Track{u.tracks[i]})
-			}
+			u.pickOfflineSave([]music.Track{u.tracks[i]})
 			break
 		}
 	}
@@ -309,80 +318,37 @@ func shortName(s string) string {
 	}
 	return s
 }
+
+// offlineToolbar appears only while downloads need attention, never as a second navigation bar.
 func (u *UI) offlineToolbar(gtx layout.Context) layout.Dimensions {
 	s := &u.off
-	if s.library == nil {
+	if s.manager == nil {
 		return layout.Dimensions{}
 	}
-	var progress offline.Progress
-	if s.manager != nil {
-		progress = s.manager.Snapshot()
-	}
-	showSave := !s.picking && (u.current.ID != "" || len(u.tracks) > 0) && u.page != "offline"
-	if !showSave && !progress.Active && progress.Pending == 0 && progress.Done == 0 && progress.Failed == 0 {
+	p := s.manager.Snapshot()
+	if !p.Active && p.Pending == 0 && p.Failed == 0 {
 		return layout.Dimensions{}
 	}
-	return layout.Inset{Left: 12, Right: 12, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		children := []layout.FlexChild{}
-		if showSave {
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return u.phoneButton(gtx, &s.destination, "В: "+shortName(u.offlineName(s.target)), false)
-					}), gap(6),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.phoneButton(gtx, &s.saveTrack, "Трек ↓", false)
-					}), gap(6),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if len(u.tracks) == 0 {
-							return layout.Dimensions{}
-						}
-						return u.phoneButton(gtx, &s.saveList, "Список ↓", false)
-					}))
-			}))
+	return layout.Inset{Left: 16, Right: 16, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		message := fmt.Sprintf("Загружается · ещё %d · готово %d", p.Pending, p.Done)
+		if p.Failed > 0 {
+			message = fmt.Sprintf("Ошибок загрузки: %d · %s", p.Failed, p.Error)
 		}
-		if progress.Active || progress.Pending > 0 || progress.Done > 0 || progress.Failed > 0 {
-			children = append(children, gap(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				message := fmt.Sprintf("Сохранено: %d", progress.Done)
-				amount := ""
-				if progress.Active {
-					amount = sizeLabel(progress.Downloaded)
-					if progress.Total > 0 {
-						amount = fmt.Sprintf("%d%%", progress.Downloaded*100/progress.Total)
-					}
-				} else if progress.Failed > 0 {
-					message = fmt.Sprintf("Сохранено: %d · ошибок: %d · %s", progress.Done, progress.Failed, progress.Error)
-				}
-				return layout.Flex{Alignment: layout.Middle}.Layout(gtx, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					// Keep the filename separate from changing percentages, so the
-					// text shaper does not cache every title/percentage combination.
-					if progress.Active {
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							l := material.Label(u.textTheme("↓ "+progress.Title), 11, "↓ "+progress.Title)
-							l.MaxLines = 1
-							l.Color = muted
-							return l.Layout(gtx)
-						}), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{}.Layout(gtx, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.label(gtx, amount, 11, muted) }), gap(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return u.label(gtx, fmt.Sprintf("ещё %d", progress.Pending), 11, muted)
-							}))
-						}))
-					}
-					l := material.Label(u.textTheme(message), 11, message)
-					l.MaxLines = 2
-					l.Color = muted
-					return l.Layout(gtx)
-				}), gap(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if !progress.Active && progress.Pending == 0 {
-						return layout.Dimensions{}
-					}
-					return u.phoneButton(gtx, &s.cancel, "Отмена", false)
-				}))
-			}))
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+		return layout.Flex{Alignment: layout.Middle}.Layout(gtx, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			l := material.Label(u.textTheme(message), 11, message)
+			l.MaxLines = 2
+			l.Color = muted
+			return l.Layout(gtx)
+		}), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !p.Active && p.Pending == 0 {
+				return layout.Dimensions{}
+			}
+			return u.phoneButton(gtx, &s.cancel, "Отмена", false)
+		}))
 	})
 }
+
+// offlineContent shows downloaded collections or the current save destination picker.
 func (u *UI) offlineContent(gtx layout.Context) layout.Dimensions {
 	s := &u.off
 	if s.library == nil {
@@ -399,7 +365,7 @@ func (u *UI) offlineContent(gtx layout.Context) layout.Dimensions {
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			message := "Откройте плейлист. Треки сохраняются кнопкой ↓."
+			message := "Откройте загруженный плейлист. Скачивание музыки — кнопкой ↓."
 			if s.picking {
 				message = "Куда сохранить музыку?"
 			}
@@ -435,17 +401,34 @@ func (u *UI) offlineContent(gtx layout.Context) layout.Dimensions {
 			})
 		}))
 }
+
+// offlineRowAction offers one download icon; removing a saved track stays in its menu.
 func (u *UI) offlineRowAction(gtx layout.Context, i int) layout.Dimensions {
 	if u.page == "playlists" || i >= len(u.off.actions) {
 		return layout.Dimensions{}
 	}
-	label := "↓"
-	if u.page == "offline-tracks" {
-		label = "×"
-	}
-	return layout.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.X = min(gtx.Constraints.Max.X, max(gtx.Constraints.Min.X, gtx.Dp(40)))
-		return u.phoneButton(gtx, &u.off.actions[i], label, false)
-	})
+	return u.iconControl(gtx, &u.off.actions[i], downloadIcon, "Скачать трек", false)
 }
 func (u *UI) isOfflineView() bool { return strings.HasPrefix(u.page, "offline") || u.off.picking }
+
+// pickOfflineSave snapshots a selection so navigation cannot change a pending download.
+func (u *UI) pickOfflineSave(tracks []music.Track) {
+	if len(tracks) == 0 {
+		u.status = "Выберите трек или список"
+		return
+	}
+	u.off.pending = append([]music.Track(nil), tracks...)
+	u.shell.expanded = false
+	u.off.picking = true
+	u.up.show = false
+	u.refreshOffline()
+}
+
+// finishOfflineSave enqueues a confirmed selection once and releases its snapshot.
+func (u *UI) finishOfflineSave() {
+	tracks := u.off.pending
+	u.off.pending = nil
+	if len(tracks) > 0 {
+		u.saveOffline(tracks)
+	}
+}

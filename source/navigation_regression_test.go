@@ -22,6 +22,7 @@ import (
 	"yago/internal/music"
 )
 
+// TestRowActionDoesNotClickPlayback keeps contextual menus separate from playback taps.
 func TestRowActionDoesNotClickPlayback(t *testing.T) {
 	for _, page := range []string{"tracks", "offline-tracks", "discovery"} {
 		for _, source := range []pointer.Source{pointer.Mouse, pointer.Touch} {
@@ -43,8 +44,8 @@ func TestRowActionDoesNotClickPlayback(t *testing.T) {
 					router.Frame(&ops)
 					x := float32(80)
 					if action {
-						// Download is now between block and like, not at the right edge.
-						x = float32(width - 74)
+						// The contextual menu is the rightmost control.
+						x = float32(width - 38)
 						if page == "discovery" {
 							x += 14
 						}
@@ -54,7 +55,7 @@ func TestRowActionDoesNotClickPlayback(t *testing.T) {
 						buttons = 0
 					}
 					router.Queue(pointer.Event{Kind: pointer.Press, Source: source, PointerID: 1, Buttons: buttons, Position: f32.Pt(x, 31)}, pointer.Event{Kind: pointer.Release, Source: source, PointerID: 1, Position: f32.Pt(x, 31)})
-					clickedAction := u.off.actions[0].Clicked(gtx)
+					clickedAction := u.trackFeedback.blocks[0].Clicked(gtx)
 					clickedPlay := u.rows[0].Clicked(gtx)
 					if clickedAction != action || clickedPlay == action {
 						t.Fatalf("page=%s source=%v width=%d action=%v: action click=%v play click=%v", page, source, width, action, clickedAction, clickedPlay)
