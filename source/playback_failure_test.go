@@ -8,6 +8,7 @@ import (
 	"yago/internal/audio"
 )
 
+// TestFailedTracksAdvanceInPlaybackOrderAndStop checks the fifth failure stops retries and explains recovery.
 func TestFailedTracksAdvanceInPlaybackOrderAndStop(t *testing.T) {
 	withPlaybackDemo(t)
 	u := demoPlaybackUI(t)
@@ -16,6 +17,9 @@ func TestFailedTracksAdvanceInPlaybackOrderAndStop(t *testing.T) {
 	u.orderPos, u.index, u.playID = 0, 3, 100
 	u.isWave = true
 	u.current = u.queue[3]
+	pendingWave, cancelWave := context.WithCancel(context.Background())
+	defer cancelWave()
+	u.waveNextCancel = cancelWave
 	// The resolver fails before decoding or opening an audio device.
 	demoURL = "http://127.0.0.1:1/unavailable"
 	for attempt := 0; attempt < 5; attempt++ {
@@ -33,6 +37,21 @@ func TestFailedTracksAdvanceInPlaybackOrderAndStop(t *testing.T) {
 	}
 	if !u.stopped || !u.advancePending || u.failedTracks != 5 || u.waveNextCancel != nil {
 		t.Fatal("failure chain was not bounded", u.failedTracks, u.stopped)
+	}
+	if !u.pauseRequested || u.serviceActive || u.preloadRequested != "" || u.status != audioUnavailableStatus {
+		t.Fatal("retry limit did not stop background playback or explain recovery", u.status)
+	}
+	if pendingWave.Err() != context.Canceled {
+		t.Fatal("retry limit left the wave request running")
+	}
+	lastID, lastIndex := u.playID, u.index
+	u.advanceIfEnded(audio.Snapshot{ID: lastID, Error: "EOF"})
+	if u.playID != lastID || u.index != lastIndex || u.failedTracks != 5 {
+		t.Fatal("stopped playback retried without a manual command")
+	}
+	u.resumePlayback()
+	if u.stopped || u.pauseRequested || u.failedTracks != 0 || u.playID == lastID || u.status == audioUnavailableStatus {
+		t.Fatal("manual playback did not start a fresh retry sequence")
 	}
 }
 

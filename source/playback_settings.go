@@ -35,7 +35,7 @@ func (u *UI) initPlaybackSettings() {
 	}
 }
 
-// qualityButton exposes provider quality choices only when the current track can use them.
+// qualityButton keeps provider quality choices inside the space to the right of their button.
 func (u *UI) qualityButton(gtx layout.Context) layout.Dimensions {
 	if music.IsLocal(u.current.ID) {
 		return u.label(gtx, "Локальный файл", 12, muted)
@@ -68,7 +68,7 @@ func (u *UI) qualityButton(gtx layout.Context) layout.Dimensions {
 	shift.Pop()
 	menu := gtx
 	menu.Constraints.Min = image.Point{}
-	menu.Constraints.Max = image.Pt(gtx.Dp(190), gtx.Dp(240))
+	menu.Constraints.Max = image.Pt(min(gtx.Dp(190), gtx.Constraints.Max.X), gtx.Dp(240))
 	menu.Constraints.Min.X = menu.Constraints.Max.X
 	body := op.Record(gtx.Ops)
 	dimensions := inset(6, func(gtx layout.Context) layout.Dimensions {
@@ -83,7 +83,7 @@ func (u *UI) qualityButton(gtx layout.Context) layout.Dimensions {
 			}))
 	})(menu)
 	content := body.Stop()
-	at := op.Offset(image.Pt(min(0, d.Size.X-dimensions.Size.X), -dimensions.Size.Y-gtx.Dp(6))).Push(gtx.Ops)
+	at := op.Offset(image.Pt(0, -dimensions.Size.Y-gtx.Dp(6))).Push(gtx.Ops)
 	paint.FillShape(gtx.Ops, panel, clip.Rect{Max: dimensions.Size}.Op())
 	content.Add(gtx.Ops)
 	border := widget.Border{Color: muted, Width: 1, CornerRadius: 8}

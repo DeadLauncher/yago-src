@@ -241,10 +241,13 @@ func (u *UI) desktopNavigation(gtx layout.Context) layout.Dimensions {
 		}))
 }
 
-// interfaceStatus shows errors and active operations, avoiding permanent success text.
+// interfaceStatus keeps the retry-limit explanation visible instead of replacing it with a raw error.
 func (u *UI) interfaceStatus(gtx layout.Context) layout.Dimensions {
 	status := u.status
-	if u.player != nil {
+	terminalFailure := u.stopped && u.failedTracks >= maxFailedTracks && !u.queueOffline
+	if terminalFailure {
+		status = audioUnavailableStatus
+	} else if u.player != nil {
 		if err := u.player.Snapshot().Error; err != "" {
 			status = err
 		}
@@ -255,6 +258,9 @@ func (u *UI) interfaceStatus(gtx layout.Context) layout.Dimensions {
 	return inset(6, func(gtx layout.Context) layout.Dimensions {
 		l := material.Label(u.textTheme(status), 11, status)
 		l.Color, l.MaxLines = muted, 2
+		if terminalFailure {
+			l.MaxLines = 0
+		}
 		return l.Layout(gtx)
 	})(gtx)
 }

@@ -888,7 +888,12 @@ func (u *UI) feedback(kind string) {
 		}
 	}()
 }
+
+// start begins manual playback with a fresh retry budget and clears the previous terminal message.
 func (u *UI) start(i int) {
+	if u.status == audioUnavailableStatus {
+		u.status = ""
+	}
 	u.failedTracks = 0
 	u.startAt(i, 0, false, true)
 }
@@ -1245,7 +1250,10 @@ func (u *UI) checkAdvance() {
 	u.advanceIfEnded(u.player.Snapshot())
 }
 
-// advanceIfEnded handles connectivity fallback before advancing past an ended or failed track.
+const maxFailedTracks = 5
+const audioUnavailableStatus = "Аудиосервер недоступен или не отдаёт треки. После 5 неудач подряд воспроизведение остановлено. Проверьте интернет и VPN. Нажмите «Воспроизвести», чтобы повторить."
+
+// advanceIfEnded bounds failed-track retries and cancels background work when playback stops.
 func (u *UI) advanceIfEnded(s audio.Snapshot) {
 	if s.ID != 0 && s.ID == u.playID && u.automaticOfflineTransition(s) {
 		return
@@ -1264,13 +1272,22 @@ func (u *UI) advanceIfEnded(s audio.Snapshot) {
 		u.failedTracks++
 		// Never refill an exhausted Wave because of failed files, or spin forever
 		// through a disconnected service. Manual playback starts a fresh attempt.
-		if next := u.nextIndex(); next >= 0 && u.failedTracks < 5 {
+		if next := u.nextIndex(); next >= 0 && u.failedTracks < maxFailedTracks {
 			u.startAt(next, 0, false, true)
 			u.status = "Недоступный трек пропущен: " + s.Error
 		} else {
 			u.status = "Воспроизведение остановлено: " + s.Error
+			if u.failedTracks >= maxFailedTracks && !u.queueOffline {
+				u.status = audioUnavailableStatus
+			}
+			u.cancelWaveContinuation()
+			u.preloadRequested = ""
 			u.stopped = true
+			u.pauseRequested = true
 			u.serviceActive = false
+			if u.player != nil {
+				u.player.Stop()
+			}
 		}
 		return
 	}
