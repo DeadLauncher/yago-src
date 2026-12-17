@@ -10,7 +10,7 @@ try {
     foreach ($target in @(@('arm64','aarch64-linux-android26'),@('arm','armv7a-linux-androideabi26'))) {
         $arch = $target[0]
         Write-Output "Building Android $arch"
-        & (Join-Path $env:GOPATH 'bin/gogio.exe') -target android -buildmode archive -arch $arch -minsdk 26 -appid com.yago.mobile -name YaGo -version 0.11.15.43 -tags novulkan -ldflags "-extld=$linker -extldflags=--target=$($target[1])" -o ".tools/android-build/YaGo-$arch.aar" .
+        & (Join-Path $env:GOPATH 'bin/gogio.exe') -target android -buildmode archive -arch $arch -minsdk 26 -appid com.yago.mobile -name YaGo -version 0.11.17.45 -tags novulkan -ldflags "-extld=$linker -extldflags=--target=$($target[1])" -o ".tools/android-build/YaGo-$arch.aar" .
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
     Add-Type -AssemblyName System.IO.Compression

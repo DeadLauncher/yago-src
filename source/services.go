@@ -155,15 +155,6 @@ func (u *UI) subscriptionDescription() string {
 
 func musifySupported() bool { return runtime.GOOS == "windows" || runtime.GOOS == "android" }
 
-func credentialKey(device, provider string) string {
-	if provider == "musify" {
-		return device + ":musify"
-	}
-	if provider == "zvuk" {
-		return device + ":zvuk"
-	}
-	return device
-}
 func newZvukAPI(t music.Token) *music.API {
 	c := zvuk.New(t.Access)
 	c.AccountHint = t.Profile
@@ -345,7 +336,12 @@ func (u *UI) acceptService(e event) {
 		u.status = "Вход выполнен только до закрытия: системное хранилище недоступно"
 	}
 }
+
+// applyServiceMode activates the selected profile and drops an obsolete automatic-return queue on explicit changes.
 func (u *UI) applyServiceMode(reset bool) {
+	if reset {
+		u.discardOfflineResume()
+	}
 	if reset {
 		u.savePlayback(true)
 		demo = false
@@ -457,6 +453,8 @@ func (u *UI) manageServices() bool {
 	u.accountsMenu()
 	return true
 }
+
+// servicesMenu lists supported online providers and the granted Android device source.
 func (u *UI) servicesMenu() {
 	entries := []menuEntry{{Label: "Общая волна", Action: "service-all"}, {Label: "Яндекс", Action: "service-yandex"}, {Label: "Звук", Action: "service-zvuk"}}
 	if musifySupported() {
@@ -466,7 +464,7 @@ func (u *UI) servicesMenu() {
 		entries[i].Selected = entries[i].Action == "service-"+u.services.mode
 		entries[i].Action = "pick-wave-" + strings.TrimPrefix(entries[i].Action, "service-")
 	}
-	u.showMenu("services", entries)
+	u.showMenu("services", u.withDeviceSource(entries))
 }
 func (u *UI) accountsMenu() {
 	var entries []menuEntry
@@ -728,7 +726,12 @@ func (u *UI) serviceAction(action string) bool {
 	}
 	return false
 }
+
+// sourceSuffix identifies a track provider without labelling device files as online music.
 func (u *UI) sourceSuffix(id string) string {
+	if music.IsLocal(music.ID(id)) {
+		return " · Устройство"
+	}
 	if id == "" {
 		return ""
 	}

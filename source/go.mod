@@ -6,7 +6,7 @@ require (
 	gioui.org v0.10.3
 	github.com/bogdanfinn/fhttp v0.7.3
 	github.com/bogdanfinn/tls-client v1.18.1
-	github.com/ebitengine/oto/v3 v3.5.1
+	github.com/ebitengine/oto/v3 v3.6.0-alpha.1.0.20261008040136-91d77a34afbb
 	github.com/go-text/typesetting v0.3.5
 	github.com/hajimehoshi/go-mp3 v0.3.4
 	github.com/mewkiz/flac v1.0.14

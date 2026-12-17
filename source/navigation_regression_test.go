@@ -113,6 +113,8 @@ func TestLeavingLibraryRejectsAlreadyQueuedWaveResult(t *testing.T) {
 		t.Fatal("stale Wave response took over playback")
 	}
 }
+
+// TestWaveContinuationDoesNotTakeOverBrowsedPlaylist preserves the downloads screen while the active wave queue grows.
 func TestWaveContinuationDoesNotTakeOverBrowsedPlaylist(t *testing.T) {
 	oldDemo, oldURL := demo, demoURL
 	demo, demoURL = true, ""
@@ -124,7 +126,7 @@ func TestWaveContinuationDoesNotTakeOverBrowsedPlaylist(t *testing.T) {
 		t.Fatal("navigation canceled continuation")
 	}
 	u.handle(event{kind: "wave-next", waveID: 1, streamID: 40, tracks: []music.Track{{ID: "new"}}, session: "session", batch: "batch"})
-	if u.page != "offline" || u.title != "Оффлайн-плейлисты" || len(u.queue) != 2 || u.queue[0].ID != "old" || u.queue[1].ID != "new" || u.waveTracks[1].ID != "new" {
+	if u.page != "offline" || u.title != "Загруженное" || len(u.queue) != 2 || u.queue[0].ID != "old" || u.queue[1].ID != "new" || u.waveTracks[1].ID != "new" {
 		t.Fatal("continuation took over the visible playlist")
 	}
 }

@@ -85,7 +85,7 @@ func (u *UI) interfaceInputs(gtx layout.Context) {
 		if u.disc.menu == "list-actions" {
 			u.closeMenu()
 		} else {
-			u.showMenu("list-actions", []menuEntry{{Label: "Скачать все треки", Action: "save-list"}})
+			u.showMenu("list-actions", u.listActions())
 		}
 	}
 	for u.shell.dislike.Clicked(gtx) {
@@ -100,6 +100,9 @@ func (u *UI) interfaceInputs(gtx layout.Context) {
 
 // navigateInterface dismisses unconfirmed dialogs when choosing another destination.
 func (u *UI) navigateInterface(tab string) {
+	if tab != u.shell.tab || u.disc.menu == "library" || u.disc.menu == "profile" {
+		u.rememberNavigation()
+	}
 	u.shell.tab, u.shell.expanded = tab, false
 	u.off.picking, u.off.pending, u.off.removing = false, nil, ""
 	u.up.show = false
@@ -113,6 +116,7 @@ func (u *UI) profileMenu() {
 		label = "Доступно обновление"
 	}
 	u.showMenu("profile", []menuEntry{
+		{Label: "Оффлайн и память", Action: "offline-settings"},
 		{Label: "Аккаунты", Action: "profile-accounts"},
 		{Label: "Источники музыки", Action: "profile-sources"},
 		{Label: "История прослушивания", Action: "open-history"},
@@ -123,16 +127,19 @@ func (u *UI) profileMenu() {
 
 // libraryMenu keeps downloaded music together with the other personal collections.
 func (u *UI) libraryMenu() {
-	u.showMenu("library", []menuEntry{
+	u.showMenu("library", u.withDeviceSource([]menuEntry{
 		{Label: "Любимое", Action: "open-likes"},
 		{Label: "Плейлисты", Action: "open-playlists"},
 		{Label: "Загруженное", Action: "open-downloads"},
 		{Label: "История", Action: "open-history"},
-	})
+	}))
 }
 
 // interfaceAction routes the new navigation to existing library and service actions.
 func (u *UI) interfaceAction(x menuEntry) bool {
+	if u.offlineOptionAction(x) {
+		return true
+	}
 	switch x.Action {
 	case "profile-accounts":
 		u.closeMenu()
@@ -265,6 +272,9 @@ func (u *UI) transportIcon(gtx layout.Context) layout.Dimensions {
 
 // currentLike draws the same like action used by track rows and media-session commands.
 func (u *UI) currentLike(gtx layout.Context) layout.Dimensions {
+	if music.IsLocal(u.current.ID) {
+		return layout.Dimensions{}
+	}
 	liked, icon := u.trackLiked(u.current), rowLikeIcon
 	if liked {
 		icon = rowLikedIcon
@@ -274,6 +284,9 @@ func (u *UI) currentLike(gtx layout.Context) layout.Dimensions {
 
 // currentDislike rejects the currently playing song using the existing feedback controller.
 func (u *UI) currentDislike(gtx layout.Context) layout.Dimensions {
+	if music.IsLocal(u.current.ID) {
+		return layout.Dimensions{}
+	}
 	u.shell.dislikeTrackID = u.current.ID
 	if u.current.ID == "" {
 		gtx = gtx.Disabled()

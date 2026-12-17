@@ -73,7 +73,8 @@ func (u *UI) viewHeading(gtx layout.Context, size unit.Sp) layout.Dimensions {
 		}
 		return u.iconControl(gtx, &u.waveRefresh, refreshIcon, "Обновить волну (F5)", u.waveRefreshing)
 	}), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		if len(u.tracks) == 0 || u.off.picking || u.isOfflineView() || u.up.show || (!u.inlineMenu()) {
+		device := u.isDeviceMusicView()
+		if (len(u.tracks) == 0 && !device) || u.off.picking || (u.isOfflineView() && !device) || u.up.show || (!u.inlineMenu()) {
 			return layout.Dimensions{}
 		}
 		d := u.iconControl(gtx, &u.shell.listMenu, moreIcon, "Действия со списком", u.disc.menu == "list-actions")

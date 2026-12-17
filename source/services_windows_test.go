@@ -96,28 +96,29 @@ func TestStaleServiceLoginCannotChangeAccount(t *testing.T) {
 	}
 }
 
-func TestServiceDropdownDismissalDoesNotClickUnderlyingRow(t *testing.T) {
+// TestSourcesPageCloseDoesNotClickUnderlyingRow isolates source-card and Close clicks from the previously visible track.
+func TestSourcesPageCloseDoesNotClickUnderlyingRow(t *testing.T) {
 	for _, inside := range []bool{true, false} {
 		u := serviceTestUI(t)
 		u.services.mode = "all"
 		u.applyServiceMode(false)
 		u.page = "tracks"
 		u.setTracks([]music.Track{{ID: "123", Title: "Track"}})
-		u.servicesMenu()
+		u.openSourcesMenu()
 		var router input.Router
 		var ops op.Ops
 		gtx := layout.Context{Ops: &ops, Source: router.Source(), Now: time.Now(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(1080, 740))}
 		u.layout(gtx)
 		router.Frame(&ops)
-		x, y := float32(100), float32(280)
+		x, y := float32(1020), float32(28)
 		if inside {
-			x, y = 800, 70
+			x, y = 100, 80
 		}
 		router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, y)}, pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: f32.Pt(x, y)})
 		clicked := u.disc.clicks[0].Clicked(gtx)
-		dismiss := u.disc.dismiss.Clicked(gtx)
-		if clicked != inside || dismiss == inside || u.rows[0].Clicked(gtx) {
-			t.Fatal("service popup hit routing", inside, clicked, dismiss)
+		closed := u.disc.close.Clicked(gtx)
+		if clicked != inside || closed == inside || u.disc.dismiss.Clicked(gtx) || u.rows[0].Clicked(gtx) {
+			t.Fatal("source page hit routing", inside, clicked, closed)
 		}
 	}
 }

@@ -15,9 +15,8 @@ import (
 	"time"
 )
 
-// Inspect the actual deferred popup pixels, including its translated header
-// anchor. A width-only test would miss the left-edge clipping in the report.
-func TestPhoneProfilesPopupFitsScreen(t *testing.T) {
+// TestPhoneSourcesPageFitsScreen checks full-width source cards at phone sizes and DPI without clipped edges or extra fonts.
+func TestPhoneSourcesPageFitsScreen(t *testing.T) {
 	for _, c := range []struct {
 		size  image.Point
 		scale float32
@@ -25,7 +24,7 @@ func TestPhoneProfilesPopupFitsScreen(t *testing.T) {
 		u := serviceTestUI(t)
 		u.services.mode = "all"
 		u.applyServiceMode(false)
-		u.servicesMenu()
+		u.openSourcesMenu()
 		var ops op.Ops
 		gtx := layout.Context{Ops: &ops, Now: time.Now(), Metric: unit.Metric{PxPerDp: c.scale, PxPerSp: c.scale}, Constraints: layout.Exact(c.size)}
 		paint.Fill(&ops, bg)
@@ -48,7 +47,8 @@ func TestPhoneProfilesPopupFitsScreen(t *testing.T) {
 		for y := 0; y < c.size.Y; y++ {
 			for x := 0; x < c.size.X; x++ {
 				p := im.RGBAAt(x, y)
-				if p.R == accent.R && p.G == accent.G && p.B == accent.B && p.A == 255 {
+				// Include antialiased yellow card edges without counting neutral text as menu geometry.
+				if int(p.R)-int(p.B) > 40 && int(p.G)-int(p.B) > 40 && p.R > 100 && p.A == 255 {
 					r := image.Rect(x, y, x+1, y+1)
 					if bounds.Empty() {
 						bounds = r
@@ -58,11 +58,11 @@ func TestPhoneProfilesPopupFitsScreen(t *testing.T) {
 				}
 			}
 		}
-		if bounds.Empty() || bounds.Min.X < gtx.Dp(8) || bounds.Max.X > c.size.X-gtx.Dp(8) || bounds.Dx() > gtx.Dp(220) {
-			t.Fatalf("popup clipped/too wide: viewport=%v scale=%v bounds=%v", c.size, c.scale, bounds)
+		if bounds.Empty() || bounds.Min.X < gtx.Dp(8) || bounds.Max.X > c.size.X-gtx.Dp(8) || bounds.Min.Y < gtx.Dp(8) || bounds.Max.Y > c.size.Y-gtx.Dp(8) || bounds.Dx() < c.size.X-gtx.Dp(32) || u.fit.menuSize < len(u.disc.entries) {
+			t.Fatalf("source page clipped or missing cards: viewport=%v scale=%v bounds=%v capacity=%d", c.size, c.scale, bounds, u.fit.menuSize)
 		}
 		if u.systemFonts {
-			t.Fatal("popup loaded extra fonts")
+			t.Fatal("source page loaded extra fonts")
 		}
 		if out := os.Getenv("YAGO_POPUP_RENDER_DIR"); out != "" {
 			if e = os.MkdirAll(out, 0700); e != nil {

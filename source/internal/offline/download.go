@@ -34,6 +34,8 @@ type Progress struct {
 	Revision              uint64
 }
 type Manager struct {
+	activeDone   chan struct{}
+	deleting     map[string]bool
 	mu           sync.Mutex
 	library      *Library
 	ctx          context.Context
@@ -67,6 +69,8 @@ func (m *Manager) Snapshot() Progress {
 	p.Revision = m.revision
 	return p
 }
+
+// Enqueue adds distinct jobs while preventing new writes into a collection being deleted.
 func (m *Manager) Enqueue(jobs []Job) (int, error) {
 	m.mu.Lock()
 	if m.ctx.Err() != nil {
@@ -92,6 +96,9 @@ func (m *Manager) Enqueue(jobs []Job) (int, error) {
 	for _, j := range jobs {
 		if j.Playlist == "" {
 			j.Playlist = DefaultID
+		}
+		if m.deleting[j.Playlist] {
+			continue
 		}
 		if j.Track.ID == "" || seen[key(j)] {
 			continue
@@ -119,6 +126,8 @@ func (m *Manager) Cancel() {
 	m.signal()
 }
 func (m *Manager) Close() { m.cancel(); m.Cancel(); <-m.done }
+
+// run serializes downloads and signals completion before collection deletion may proceed.
 func (m *Manager) run() {
 	defer close(m.done)
 	for {
@@ -142,6 +151,7 @@ func (m *Manager) run() {
 			ctx, cancel := context.WithCancel(m.ctx)
 			m.activeCancel = cancel
 			m.current = &job
+			m.activeDone = make(chan struct{})
 			m.state.Active = true
 			m.state.Title = job.Track.Title
 			m.state.Downloaded = 0
@@ -153,6 +163,8 @@ func (m *Manager) run() {
 			m.mu.Lock()
 			m.activeCancel = nil
 			m.current = nil
+			close(m.activeDone)
+			m.activeDone = nil
 			m.state.Active = false
 			m.revision++
 			if err == nil {

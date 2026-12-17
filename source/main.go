@@ -89,6 +89,8 @@ func main() {
 }
 
 type event struct {
+	savedIDs        []music.ID
+	checkpoint      *store.Playback
 	preloadKey      string
 	preloadInfo     music.StreamInfo
 	chartEntries    []menuEntry
@@ -118,6 +120,11 @@ type event struct {
 	message         string
 }
 type UI struct {
+	navigationEnabled                                                                                                bool
+	backNavigating                                                                                                   bool
+	offlineAuto                                                                                                      offlineAutomation
+	deviceTracks                                                                                                     []music.Track
+	navigation                                                                                                       []navigationSnapshot
 	pendingClipboardCode                                                                                             string
 	shell                                                                                                            interfaceUI
 	autoWaveRequest                                                                                                  string
@@ -229,6 +236,7 @@ func run(w *app.Window) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	u := &UI{w: w, ctx: ctx, cancel: cancel, theme: newUITheme(), events: make(chan event, 64), title: "Ваша музыка. Без лишнего.", page: "home", volume: .65, index: -1, gen: 1}
+	u.navigationEnabled = runtime.GOOS == "android" || windowMode == "phone"
 	u.editor.SingleLine = true
 	u.editor.Submit = true
 	u.list.Axis = layout.Vertical
@@ -403,7 +411,10 @@ func (u *UI) setTracks(tracks []music.Track) {
 	u.trackFeedback.blocks = make([]widget.Clickable, len(tracks))
 	u.list.Position = layout.Position{}
 }
+
+// begin remembers the current view and cancels stale library work before a new request.
 func (u *UI) begin(title string) (context.Context, context.CancelFunc, uint64) {
+	u.rememberNavigation()
 	u.cancelLibrary()
 	u.gen++
 	u.title = title
@@ -416,6 +427,48 @@ func (u *UI) begin(title string) (context.Context, context.CancelFunc, uint64) {
 
 // handle applies current-generation results and queues clipboard copying for the UI thread.
 func (u *UI) handle(e event) {
+	if u.offlineAutomationEvent(e) {
+		return
+	}
+	if e.kind == "device-music" {
+		if e.gen != u.gen {
+			return
+		}
+		u.busy = false
+		if e.err != nil {
+			u.status = "Не удалось прочитать папку; выберите её заново"
+			return
+		}
+		u.deviceTracks = e.tracks
+		u.page = "offline-tracks"
+		u.off.view = deviceMusicPlaylist
+		u.section = sectionOffline
+		u.viewWave = false
+		u.title = "Память устройства"
+		u.setTracks(e.tracks)
+		u.status = e.message
+		return
+	}
+	if e.kind == "offline-maintained" || e.kind == "offline-budgeted" {
+		if e.kind == "offline-maintained" {
+			u.off.deleting = false
+		}
+		if e.err != nil {
+			u.status = e.err.Error()
+		} else {
+			u.reconcileOfflineQueue(e.savedIDs)
+			if e.kind == "offline-maintained" && u.page == "offline-tracks" {
+				u.page = "offline"
+				u.title = "Загруженное"
+			}
+			if e.kind == "offline-maintained" {
+				u.off.target = "offline"
+			}
+			u.refreshOffline()
+			u.status = e.message
+		}
+		return
+	}
 	if e.kind == "musify-chart-group" {
 		if e.gen != u.gen || u.disc.menu != "loading" {
 			return
@@ -845,6 +898,9 @@ func (u *UI) startAt(i int, offset float64, paused, notifyStart bool) {
 
 // startPrepared selects a track, resolves its stream and starts or restores playback.
 func (u *UI) startPrepared(i int, offset float64, paused, notifyStart bool, prepared *music.StreamInfo) {
+	if !u.queueOffline && u.offlineAuto.resume != nil {
+		u.discardOfflineResume()
+	}
 	if !u.queueOffline && !demo && (i < 0 || i >= len(u.queue) || u.trackPlaybackAPI(u.queue[i].ID) == nil) {
 		u.status = "Сначала войдите в аккаунт"
 		return
@@ -887,7 +943,9 @@ func (u *UI) startPrepared(i int, offset float64, paused, notifyStart bool, prep
 		offset = min(offset, max(0, duration-.25))
 	}
 	u.requestedOffset = offset
+	u.off.previous = u.current.ID
 	u.current = u.queue[i]
+	u.protectOffline()
 
 	u.streamBitrate = 0
 	u.streamCodec = ""
@@ -903,6 +961,14 @@ func (u *UI) startPrepared(i int, offset float64, paused, notifyStart bool, prep
 	}
 	u.pendingPlayback = nil
 	if u.queueOffline {
+		if music.IsLocal(t.ID) {
+			u.isWave = false
+			u.serviceActive = true
+			u.streamCodec = "local"
+			u.playID = u.player.PlayQueuedAt(key, nil, t.LocalURI, "", offset, paused, u.fadeDuration)
+			u.savePlayback(true)
+			return
+		}
 		if u.off.library == nil {
 			u.status = "Оффлайн-хранилище недоступно"
 			u.playID = u.player.PlayAt(func(context.Context) (string, error) {
@@ -1128,6 +1194,7 @@ func (u *UI) update(gtx layout.Context) {
 			}
 			u.feedback("skip")
 			u.cancelWaveContinuation()
+			u.discardOfflineResume()
 			u.queue = append([]music.Track(nil), u.tracks...)
 			u.queueOffline = u.page == "offline-tracks"
 			if u.queueOffline {
@@ -1177,7 +1244,12 @@ func (u *UI) update(gtx layout.Context) {
 func (u *UI) checkAdvance() {
 	u.advanceIfEnded(u.player.Snapshot())
 }
+
+// advanceIfEnded handles connectivity fallback before advancing past an ended or failed track.
 func (u *UI) advanceIfEnded(s audio.Snapshot) {
+	if s.ID != 0 && s.ID == u.playID && u.automaticOfflineTransition(s) {
+		return
+	}
 	if s.ID == 0 || s.ID != u.playID || u.advancePending || u.stopped || u.pauseRequested || s.Paused {
 		return
 	}
@@ -1211,7 +1283,11 @@ func (u *UI) advanceIfEnded(s audio.Snapshot) {
 		u.advance(true)
 	}
 }
+
+// backgroundTick maintains playback, downloaded metadata and Android media state.
 func (u *UI) backgroundTick() {
+	u.pollConnectivity()
+	u.touchOffline()
 	u.recordPlayedHistory()
 	u.pollOffline()
 	u.checkAdvance()
@@ -1223,10 +1299,12 @@ func (u *UI) backgroundTick() {
 	}
 	s := u.player.Snapshot()
 	active := u.serviceActive && u.current.ID != "" && s.Error == ""
-	if err := mobile.Publish(mobile.Playback{TrackID: string(u.current.ID), Liked: u.trackLiked(u.current), FeedbackEnabled: u.api != nil, Title: u.current.Title, Artist: u.current.Artist(), Duration: u.current.DurationMS, Position: int64(s.Position * 1000), Playing: s.Playing, Loading: s.Loading && !u.pauseRequested, Active: active}); err != nil {
+	if err := mobile.Publish(mobile.Playback{TrackID: string(u.current.ID), Liked: u.trackLiked(u.current), FeedbackEnabled: u.api != nil && !music.IsLocal(u.current.ID), Title: u.current.Title, Artist: u.current.Artist(), Duration: u.current.DurationMS, Position: int64(s.Position * 1000), Playing: s.Playing, Loading: s.Loading && !u.pauseRequested, Active: active}); err != nil {
 		u.status = "Не удалось обновить управление Android"
 	}
 }
+
+// mediaCommand routes Android, headset and navigation commands through the playback controller.
 func (u *UI) mediaCommand(command string) {
 	if u.autoCommand(command) {
 		return
@@ -1246,6 +1324,18 @@ func (u *UI) mediaCommand(command string) {
 	}
 	s := u.player.Snapshot()
 	switch command {
+	case "local-music-selected":
+		u.openDeviceMusic(false)
+		return
+	case "local-music-cancelled":
+		u.status = "Выбор папки отменён"
+		return
+	case "local-music-error":
+		u.status = "Не удалось сохранить доступ к папке"
+		return
+	case "navigate-back":
+		u.navigateBack()
+		return
 	case "toggle":
 		if u.stopped || s.ID == 0 || s.Ended || s.Error != "" {
 			u.resumePlayback()
@@ -1431,6 +1521,9 @@ func (u *UI) content(gtx layout.Context) layout.Dimensions {
 	}
 	count := len(u.tracks)
 	if u.page == "offline-tracks" && count == 0 {
+		if u.isDeviceMusicView() {
+			return u.label(gtx, "В выбранной папке нет MP3 или FLAC.\nВыберите другую папку через меню справа вверху.", 15, muted)
+		}
 		return u.label(gtx, "Плейлист пуст. Нажмите ↓ рядом с песней\nи выберите плейлист для скачивания.", 15, muted)
 	}
 	if u.page == "playlists" {

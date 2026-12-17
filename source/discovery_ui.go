@@ -328,6 +328,10 @@ func (u *UI) actionsMenu() { u.trackMenu(u.current, false) }
 // trackMenu binds every action to the selected song, even if playback advances.
 func (u *UI) trackMenu(t music.Track, row bool) {
 	u.shell.actionTrack, u.shell.rowMenu = t, row
+	if music.IsLocal(t.ID) {
+		u.showMenu("actions", []menuEntry{{Label: "Память устройства", Action: "device-music"}, {Label: "Выбрать другую папку…", Action: "device-music-change"}})
+		return
+	}
 	if t.ID == "" {
 		u.status = "Выберите трек"
 		return
@@ -802,6 +806,9 @@ func (u *UI) moderate(x menuEntry) {
 }
 
 func (u *UI) moderateTrack(x menuEntry, t music.Track) {
+	if music.IsLocal(t.ID) {
+		return
+	}
 
 	if u.disc.pending {
 		u.status = "Дождитесь предыдущего отклика"

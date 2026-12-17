@@ -13,6 +13,10 @@ import (
 )
 
 type offlineUI struct {
+	playlistActions                                                             []widget.Clickable
+	deleting                                                                    bool
+	lastTouch                                                                   uint64
+	previous                                                                    music.ID
 	pending                                                                     []music.Track
 	library                                                                     *offline.Library
 	manager                                                                     *offline.Manager
@@ -28,6 +32,7 @@ type offlineUI struct {
 	error                                                                       string
 }
 
+// initOffline opens the private download library and restores its optional automatic-offline behavior.
 func (u *UI) initOffline() {
 	s := &u.off
 	s.target = offline.DefaultID
@@ -45,8 +50,11 @@ func (u *UI) initOffline() {
 			u.w.Invalidate()
 		}
 	})
+	u.initOfflineAutomation()
 	u.refreshOffline()
 }
+
+// refreshOffline refreshes downloaded collections while keeping external and automatic views separate.
 func (u *UI) refreshOffline() {
 	s := &u.off
 	if s.library == nil {
@@ -56,9 +64,18 @@ func (u *UI) refreshOffline() {
 	if len(s.rows) != len(s.playlists) {
 		s.rows = make([]widget.Clickable, len(s.playlists))
 	}
+	if len(s.playlistActions) != len(s.playlists) {
+		s.playlistActions = make([]widget.Clickable, len(s.playlists))
+	}
 	if u.page == "offline-tracks" {
 		position := u.list.Position
-		u.setTracks(s.library.Tracks(s.view))
+		if s.view == deviceMusicPlaylist {
+			u.setTracks(u.deviceTracks)
+		} else if s.view == automaticOfflinePlaylist && u.queueOffline {
+			u.setTracks(u.queue)
+		} else {
+			u.setTracks(s.library.Tracks(s.view))
+		}
 		u.list.Position = position
 	}
 }
@@ -83,6 +100,7 @@ func (u *UI) offlineName(id string) string {
 
 // openOffline navigates to downloaded collections without stopping current playback.
 func (u *UI) openOffline() {
+	u.rememberNavigation()
 	u.closeMenu()
 	u.shell.tab = "library"
 	u.off.pending = nil
@@ -115,7 +133,15 @@ func (u *UI) createOffline() {
 	u.status = "Плейлист создан: " + u.offlineName(id)
 	u.finishOfflineSave()
 }
+
+// saveOffline queues provider downloads; device files remain in their original folder.
 func (u *UI) saveOffline(tracks []music.Track) {
+	for _, t := range tracks {
+		if music.IsLocal(t.ID) {
+			u.status = "Файлы устройства уже доступны без скачивания"
+			return
+		}
+	}
 
 	s := &u.off
 
@@ -169,6 +195,16 @@ func (u *UI) saveOffline(tracks []music.Track) {
 func (u *UI) offlineInputs(gtx layout.Context) {
 	u.pollOffline()
 	s := &u.off
+	for i := range s.playlistActions {
+		if s.playlistActions[i].Clicked(gtx) && i < len(s.playlists) {
+			p := s.playlists[i]
+			label := "Удалить плейлист…"
+			if p.ID == offline.DefaultID {
+				label = "Очистить плейлист…"
+			}
+			u.showMenu("offline-playlist-actions", []menuEntry{{Label: label, Action: "offline-delete", ID: music.ID(p.ID)}})
+		}
+	}
 	for s.open.Clicked(gtx) {
 		u.openOffline()
 	}
@@ -219,6 +255,7 @@ func (u *UI) offlineInputs(gtx layout.Context) {
 				u.status = "Сохраняем в: " + p.Name
 				u.finishOfflineSave()
 			} else {
+				u.rememberNavigation()
 				s.view = p.ID
 				u.page = "offline-tracks"
 				u.title = p.Name
@@ -395,8 +432,15 @@ func (u *UI) offlineContent(gtx layout.Context) layout.Dimensions {
 					label = "[x] " + label
 				}
 				return layout.Inset{Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.X = gtx.Constraints.Max.X
-					return u.phoneButton(gtx, &s.rows[i], label, p.ID == s.target)
+					return layout.Flex{Alignment: layout.Middle}.Layout(gtx, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Min.X = gtx.Constraints.Max.X
+						return u.phoneButton(gtx, &s.rows[i], label, p.ID == s.target)
+					}), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if s.picking {
+							return layout.Dimensions{}
+						}
+						return u.iconControl(gtx, &s.playlistActions[i], moreIcon, "Действия с плейлистом", false)
+					}))
 				})
 			})
 		}))
@@ -404,6 +448,9 @@ func (u *UI) offlineContent(gtx layout.Context) layout.Dimensions {
 
 // offlineRowAction offers one download icon; removing a saved track stays in its menu.
 func (u *UI) offlineRowAction(gtx layout.Context, i int) layout.Dimensions {
+	if i < len(u.tracks) && music.IsLocal(u.tracks[i].ID) {
+		return layout.Dimensions{}
+	}
 	if u.page == "playlists" || i >= len(u.off.actions) {
 		return layout.Dimensions{}
 	}

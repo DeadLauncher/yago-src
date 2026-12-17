@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-const Version = "0.11.15"
+const Version = "0.11.17"
 const Repository = "OLDest/yago-releases"
 const maxBinary = 128 << 20
 

@@ -37,6 +37,8 @@ func (u *UI) initPlaybackRestore() {
 		u.restorePlayback()
 	}
 }
+
+// restorePlayback restores queue ownership, provider context and local-device access without requesting a new login for offline music.
 func (u *UI) restorePlayback() {
 	p := u.pendingPlayback
 	if p == nil {
@@ -98,6 +100,9 @@ func (u *UI) restorePlayback() {
 			u.off.view = offline.DefaultID
 		}
 		u.offlineQueuePlaylist = u.off.view
+		if u.off.view == deviceMusicPlaylist {
+			u.deviceTracks = append([]music.Track(nil), u.queue...)
+		}
 		demo = false
 	}
 	u.title = "Продолжить прослушивание"
@@ -126,6 +131,8 @@ func (u *UI) restorePlayback() {
 	u.restoringPlayback = true
 	u.status = "Восстанавливаем трек и позицию…"
 }
+
+// savePlayback persists queue position and whether offline playback has an online queue waiting to resume.
 func (u *UI) savePlayback(force bool) {
 	if u.checkpointSuspended {
 		return
@@ -180,6 +187,7 @@ func (u *UI) savePlayback(force bool) {
 		playing = false
 	}
 	p := store.Playback{Version: 1, Owner: owner, Demo: demo && !u.queueOffline, Offline: u.queueOffline, OfflinePlaylist: u.offlineQueuePlaylist, Queue: u.queue, Order: u.order, Index: u.index, Position: position, Playing: playing, Stopped: stopped, Volume: u.volume, Muted: u.muted, Shuffled: u.shuffled, Wave: u.isWave && !u.queueOffline, Session: u.session, Batch: u.batch}
+	p.AutoOffline = u.offlineAuto.resume != nil && u.queueOffline
 	if p.Wave {
 		p.WaveContexts = u.waveContexts
 	}

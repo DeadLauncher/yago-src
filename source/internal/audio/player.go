@@ -170,6 +170,8 @@ func (c *counter) Read(b []byte) (int, error) {
 	}
 	return n, e
 }
+
+// run owns playback workers and closes every stream, file and audio output on replacement or cancellation.
 func (p *Player) run() {
 	defer close(p.done)
 	tick := time.NewTicker(250 * time.Millisecond)
@@ -328,7 +330,11 @@ func (p *Player) run() {
 					defer p.workers.Done()
 					var err error
 					if c.filePath != "" {
-						t.spool, err = OpenVerifiedLocal(ctx, c.filePath, c.fileSHA256)
+						if c.fileSHA256 == "" {
+							t.spool, err = OpenLocal(c.filePath)
+						} else {
+							t.spool, err = OpenVerifiedLocal(ctx, c.filePath, c.fileSHA256)
+						}
 					} else {
 						var raw string
 						raw, err = c.url(ctx)

@@ -101,7 +101,7 @@ For more information, please refer to <https://unlicense.org/>
 ---
 
 
-========== github.com/ebitengine/oto/v3 v3.5.1 ==========
+========== github.com/ebitengine/oto/v3 v3.6.0-alpha.1.0.20261008040136-91d77a34afbb ==========
 
 LICENSE
                                  Apache License

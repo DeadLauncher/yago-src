@@ -18,7 +18,7 @@ jobs:
         run: ./prepare-toolchain.ps1 -ToolchainRoot (go env GOROOT)
       - name: Linux native libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-x11-dev libegl1-mesa-dev libgles2-mesa-dev libxcursor-dev libxfixes-dev libasound2-dev libvulkan-dev
+        run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libegl1-mesa-dev libgles2-mesa-dev libxcursor-dev libxfixes-dev libasound2-dev libvulkan-dev
       - run: go vet ./...
       - run: go test ./...
       - name: Windows icons

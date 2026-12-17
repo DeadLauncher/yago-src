@@ -7,15 +7,35 @@ import (
 	"errors"
 	"io"
 	"os"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
+	"yago/internal/mobile"
 )
 
-// OpenLocal reads the saved MP3 in place. Closing playback never deletes it.
+// OpenLocal reads an app-owned file or granted Android document in place; closing playback never deletes it.
 func OpenLocal(path string) (*Spool, error) {
-	f, e := os.Open(path)
+	var f *os.File
+	var e error
+	if runtime.GOOS == "android" && strings.HasPrefix(path, "content://") {
+		var value string
+		value, e = mobile.Call("localMusicOpen", path)
+		if e == nil {
+			var fd uint64
+			fd, e = strconv.ParseUint(value, 10, 32)
+			if e == nil {
+				f = os.NewFile(uintptr(fd), "device-music")
+			}
+		}
+	} else {
+		f, e = os.Open(path)
+	}
 	if e != nil {
 		return nil, e
+	}
+	if f == nil {
+		return nil, errors.New("не удалось открыть локальный аудиофайл")
 	}
 	info, e := f.Stat()
 	if e != nil {

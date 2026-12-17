@@ -25,6 +25,7 @@ public final class Bridge {
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static boolean serviceRequested;
     private static boolean closing;
+    private static java.lang.ref.WeakReference<android.app.Activity> activity = new java.lang.ref.WeakReference<>(null);
     // Prevents queued playback publications from restarting the service during explicit shutdown.
     static boolean isClosing() { return closing; }
     // Requests native cleanup once after the notification close action.
@@ -48,7 +49,50 @@ public final class Bridge {
         }});
         return "";
     }
-    public static void initialize(Context value) { context = value.getApplicationContext(); }
+    // Retains application context and only a weak reference to the current screen.
+    public static void initialize(Context value) {
+        context = value.getApplicationContext();
+        if (value instanceof android.app.Activity) activity = new java.lang.ref.WeakReference<>((android.app.Activity) value);
+    }
+    // Routes Back through YaGo's navigation before allowing the task to move to the background.
+    public static void navigateBack() { command("navigate-back"); }
+    // Opens the system folder picker in the current activity without retaining that activity.
+    public static String localMusicChoose(String ignored) {
+        main.post(new Runnable() { @Override public void run() {
+            android.app.Activity value=activity.get(); if(value!=null) LocalMusic.choose(value);
+        }});
+        return "";
+    }
+    // Reports whether a folder has already been selected for the device source.
+    public static String localMusicHasFolder(String ignored) { return Boolean.toString(LocalMusic.hasFolder(context)); }
+    // Runs directory and metadata reads only on the calling Go worker thread.
+    public static String localMusicScan(String id) throws Exception { return LocalMusic.scan(context,id); }
+    // Releases providers blocked by a cancelled navigation or scan.
+    public static String localMusicCancel(String id) { return LocalMusic.cancel(id); }
+    // Transfers a document's read descriptor to the playback worker.
+    public static String localMusicOpen(String uri) throws Exception { return LocalMusic.open(context,uri); }
+    // Requires a validated connection and a live underlying network when a VPN remains connected offline.
+    public static String networkOnline(String ignored) {
+        android.net.ConnectivityManager manager=(android.net.ConnectivityManager)context.getSystemService(Context.CONNECTIVITY_SERVICE);
+        android.net.NetworkCapabilities network=manager.getNetworkCapabilities(manager.getActiveNetwork());
+        if (network==null || !network.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                || !network.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return "false";
+        if (!network.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) return "true";
+        for (android.net.Network candidate:manager.getAllNetworks()) {
+            android.net.NetworkCapabilities underlying=manager.getNetworkCapabilities(candidate);
+            if (underlying!=null && !underlying.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)
+                    && underlying.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    && underlying.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return "true";
+        }
+        return "false";
+    }
+    // Minimizes only from the root screen; playback remains active.
+    public static String minimize(String ignored) {
+        main.post(new Runnable() { @Override public void run() {
+            android.app.Activity value = activity.get(); if (value != null) value.moveTaskToBack(true);
+        }});
+        return "";
+    }
     public static native void nativeCommand(String command);
     public static String autoResult(String json) { CarBrowser.deliver(json); return ""; }
     static void command(String command) {

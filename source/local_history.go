@@ -6,7 +6,11 @@ import (
 	"yago/internal/store"
 )
 
+// recordPlayedHistory saves provider playback locally and keeps device document identifiers out of provider history.
 func (u *UI) recordPlayedHistory() {
+	if music.IsLocal(u.current.ID) {
+		return
+	}
 	if u.player == nil || u.current.ID == "" || u.historyPlayID == u.playID {
 		return
 	}

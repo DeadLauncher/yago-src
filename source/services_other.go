@@ -8,7 +8,11 @@ import (
 	"yago/internal/store"
 )
 
-type servicesUI struct{}
+// servicesUI exposes fields read by shared UI code; unsupported providers remain unset.
+type servicesUI struct {
+	musify *music.Musify
+	mode   string
+}
 
 func (u *UI) historyOwner(music.ID) music.ID { return u.account.UID }
 func (u *UI) historyOwners() []music.ID      { return []music.ID{u.account.UID} }
@@ -65,3 +69,18 @@ func (u *UI) openAccountsMenu() { u.chooseLogin() }
 
 // openSourcesMenu falls back to the single provider's login on other platforms.
 func (u *UI) openSourcesMenu() { u.chooseLogin() }
+
+// openChartSettings leaves unsupported Musify settings closed on other platforms.
+func (u *UI) openChartSettings() {}
+
+// showChartSettings leaves unsupported Musify settings closed on other platforms.
+func (u *UI) showChartSettings() {}
+
+// applyMusifyChartSettings does not apply settings for an unavailable provider.
+func (u *UI) applyMusifyChartSettings() {}
+
+// selectMusifyChart does not select a chart for an unavailable provider.
+func (u *UI) selectMusifyChart(string) {}
+
+// applyServiceMode preserves the single-provider fallback on other platforms.
+func (u *UI) applyServiceMode(bool) {}

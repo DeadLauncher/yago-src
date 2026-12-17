@@ -34,7 +34,12 @@ func (u *UI) initPlaybackSettings() {
 		}
 	}
 }
+
+// qualityButton exposes provider quality choices only when the current track can use them.
 func (u *UI) qualityButton(gtx layout.Context) layout.Dimensions {
+	if music.IsLocal(u.current.ID) {
+		return u.label(gtx, "Локальный файл", 12, muted)
+	}
 	if music.IsMusify(u.current.ID) || (u.current.ID == "" && u.services.mode == "musify") {
 		return u.label(gtx, "Качество: авто", 12, muted)
 	}

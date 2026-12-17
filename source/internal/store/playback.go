@@ -13,6 +13,7 @@ import (
 const maxPlaybackBytes = 4 << 20
 
 type Playback struct {
+	AutoOffline     bool                `json:"autoOffline,omitempty"`
 	Offline         bool                `json:"offline,omitempty"`
 	OfflinePlaylist string              `json:"offlinePlaylist,omitempty"`
 	Version         int                 `json:"version"`
@@ -33,7 +34,11 @@ type Playback struct {
 	WaveContexts    []music.WaveContext `json:"waveContexts,omitempty"`
 }
 
+// Validate checks queue ownership, order and the distinction between online and automatic offline checkpoints.
 func (p Playback) Validate() error {
+	if p.AutoOffline && !p.Offline {
+		return errors.New("invalid automatic offline checkpoint")
+	}
 	if len(p.WaveContexts) > 0 {
 		if !p.Wave || len(p.WaveContexts) != len(p.Queue) {
 			return errors.New("invalid wave queue metadata")

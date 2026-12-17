@@ -36,8 +36,13 @@ func (u *UI) prepareNext(s audio.Snapshot) {
 	t := u.queue[next]
 	key := u.audioKey(t)
 	if key != u.preloadRequested {
+		u.protectOffline()
 		u.preloadRequested = key
 		if u.queueOffline {
+			if music.IsLocal(t.ID) {
+				u.player.Preload(key, nil, t.LocalURI, "")
+				return
+			}
 			if u.off.library == nil {
 				return
 			}

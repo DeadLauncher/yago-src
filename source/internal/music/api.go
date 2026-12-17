@@ -56,6 +56,7 @@ type Album struct {
 	Title string `json:"title"`
 }
 type Track struct {
+	LocalURI   string  `json:"localUri,omitempty"`
 	ID         ID      `json:"id"`
 	Title      string  `json:"title"`
 	Artists    []Named `json:"artists"`

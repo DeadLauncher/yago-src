@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 	"yago/internal/music"
 )
@@ -24,13 +25,15 @@ const MaxPlaylistTracks = 2000
 const maxPlaylists = 256
 
 type Saved struct {
-	Filename string        `json:"filename,omitempty"`
-	Track    music.Track   `json:"track"`
-	Size     int64         `json:"size"`
-	Codec    string        `json:"codec,omitempty"`
-	Bitrate  int           `json:"bitrate"`
-	Quality  music.Quality `json:"quality"`
-	SHA256   string        `json:"sha256"`
+	AddedAt    int64         `json:"addedAt,omitempty"`
+	LastPlayed int64         `json:"lastPlayed,omitempty"`
+	Filename   string        `json:"filename,omitempty"`
+	Track      music.Track   `json:"track"`
+	Size       int64         `json:"size"`
+	Codec      string        `json:"codec,omitempty"`
+	Bitrate    int           `json:"bitrate"`
+	Quality    music.Quality `json:"quality"`
+	SHA256     string        `json:"sha256"`
 }
 type Playlist struct {
 	ID     string     `json:"id"`
@@ -43,6 +46,7 @@ type Summary struct {
 	Bytes    int64
 }
 type manifest struct {
+	LimitBytes   int64              `json:"limitBytes,omitempty"`
 	GarbageFiles []string           `json:"garbageFiles,omitempty"`
 	Garbage      []music.ID         `json:"garbage,omitempty"`
 	Version      int                `json:"version"`
@@ -50,9 +54,11 @@ type manifest struct {
 	Tracks       map[music.ID]Saved `json:"tracks"`
 }
 type Library struct {
-	mu   sync.Mutex
-	dir  string
-	data manifest
+	protectionMu sync.Mutex
+	protected    map[music.ID]bool
+	mu           sync.Mutex
+	dir          string
+	data         manifest
 }
 
 func Open(dir string) (*Library, error) {
@@ -121,7 +127,12 @@ func (l *Library) cleanGarbageLocked() bool {
 	l.data.Garbage = remaining
 	return len(old) != len(remaining) || len(files) != len(l.data.GarbageFiles)
 }
+
+// validate rejects inconsistent downloaded metadata and invalid persisted budget/timestamps.
 func (l *Library) validate() error {
+	if l.data.LimitBytes < 0 {
+		return errors.New("неверный лимит оффлайн-библиотеки")
+	}
 	if l.data.Version != 1 || l.data.Tracks == nil || len(l.data.Tracks) > MaxTracks || len(l.data.Garbage) > MaxTracks || len(l.data.Playlists) == 0 || len(l.data.Playlists) > maxPlaylists {
 		return errors.New("неверный формат оффлайн-библиотеки")
 	}
@@ -143,6 +154,9 @@ func (l *Library) validate() error {
 		return errors.New("нет плейлиста Оффлайн")
 	}
 	for id, s := range l.data.Tracks {
+		if s.AddedAt < 0 || s.LastPlayed < 0 {
+			return errors.New("неверное время локального трека")
+		}
 		if s.Filename != "" && !validAudioName(s.Filename) {
 			return errors.New("Неверное имя аудиофайла")
 		}
@@ -272,7 +286,13 @@ func (w *manifestWriter) Write(b []byte) (int, error) {
 func (l *Library) encodeLocked(w io.Writer) error {
 	encoder := json.NewEncoder(w)
 	put := func(s string) error { _, e := io.WriteString(w, s); return e }
-	if e := put("{\"version\":1,\"playlists\":["); e != nil {
+	if e := put("{\"version\":1,\"limitBytes\":"); e != nil {
+		return e
+	}
+	if e := encoder.Encode(l.data.LimitBytes); e != nil {
+		return e
+	}
+	if e := put(",\"playlists\":["); e != nil {
 		return e
 	}
 	for i, p := range l.data.Playlists {
@@ -447,6 +467,8 @@ func (l *Library) linkLocked(playlist string, id music.ID) error {
 	}
 	return nil
 }
+
+// commit reserves budget and publishes a verified download only after the destination is still valid.
 func (l *Library) commit(playlist string, saved Saved, temp string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -467,6 +489,10 @@ func (l *Library) commit(playlist string, saved Saved, temp string) error {
 	if _, exists := l.data.Tracks[saved.Track.ID]; !exists && len(l.data.Tracks) >= MaxTracks {
 		return errors.New("слишком много сохранённых треков")
 	}
+	if e := l.reserveSpaceLocked(saved.Size); e != nil {
+		return e
+	}
+	saved.AddedAt = time.Now().Unix()
 	l.cleanGarbageLocked()
 	name, e := l.availableName(saved)
 	if e != nil {

@@ -36,7 +36,7 @@ func TestAndroidAuthManifestIsolationAndVersion(t *testing.T) {
 		}
 		switch s.Name.Local {
 		case "manifest":
-			version = attrs["versionName"] == updates.Version && attrs["versionCode"] == "42"
+			version = attrs["versionName"] == updates.Version && attrs["versionCode"] == "45"
 		case "permission":
 			if attrs["name"] == "com.yago.mobile.INTERNAL_AUTH" {
 				permission = attrs["protectionLevel"] == "signature"
