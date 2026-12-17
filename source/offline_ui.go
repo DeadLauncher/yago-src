@@ -13,6 +13,7 @@ import (
 )
 
 type offlineUI struct {
+	budget offlineBudgetUI
 	playlistActions                                                             []widget.Clickable
 	deleting                                                                    bool
 	lastTouch                                                                   uint64

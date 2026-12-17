@@ -250,6 +250,9 @@ func (u *UI) menuGrid(gtx layout.Context) layout.Dimensions {
 	}))
 }
 func (u *UI) menuLayout(gtx layout.Context) layout.Dimensions {
+	if u.disc.menu == "offline-budget" {
+		return u.panelLayout(gtx, u.offlineBudgetPanel)
+	}
 	if u.disc.menu == "wave-options" || u.disc.menu == "wave-choice" || u.disc.menu == "musify-chart-settings" {
 		return u.panelLayout(gtx, u.waveSettingsPanel)
 	}

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"runtime"
 	"strconv"
 	"strings"
@@ -55,16 +54,7 @@ func (u *UI) offlineOptionAction(x menuEntry) bool {
 	case "offline-settings":
 		u.offlineSettingsMenu()
 	case "offline-budget":
-		u.status = "При превышении лимита удаляются давно не слушавшиеся загрузки"
-		var entries []menuEntry
-		for _, mb := range []int64{0, 256, 512, 1024, 2048, 5120, 10240} {
-			label := "Без ограничения"
-			if mb > 0 {
-				label = sizeLabel(mb << 20)
-			}
-			entries = append(entries, menuEntry{Label: label, Action: fmt.Sprintf("offline-limit:%d", mb<<20), Selected: u.off.library.Limit() == mb<<20})
-		}
-		u.showMenu("offline-budget", entries)
+		u.openOfflineBudget()
 	case "offline-delete":
 		if u.off.deleting {
 			u.status = "Дождитесь удаления плейлиста"
